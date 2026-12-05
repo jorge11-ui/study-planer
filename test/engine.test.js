@@ -2,10 +2,13 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const engine = require('../src/exam-engine');
 
 const HOJE = '2026-11-20';
 const AMANHA = '2026-11-21';
+const CATALOGO = JSON.parse(fs.readFileSync(path.join(__dirname, '../data/static/exams.json'), 'utf8'));
 const EXAMES = [
   { id: 'disc-mat', name: 'Matemática A', dataExame: '2027-06-18' },
   { id: 'disc-fqa', name: 'Física e Química A', dataExame: '2027-06-22' },
@@ -17,6 +20,21 @@ function topico(extra = {}) {
     titulo: 'Funções', importancia: 3, importance: 3, difficulty: 3,
     estado: 'nao_iniciado', masteryPct: 0, ...extra,
   };
+}
+
+function topicosCatalogo() {
+  return CATALOGO.nodes.map((node) => ({
+    ...node,
+    tipo: node.kind === 'topic' ? 'topico' : node.kind,
+    titulo: node.title,
+    disciplinaId: node.examId,
+    importance: node.importance,
+    estado: 'nao_iniciado',
+    masteryPct: 0,
+    confidence: 3,
+    exerciseCount: 0,
+    accuracyPct: null,
+  }));
 }
 
 test('motor: tema por revisar atrasado tem prioridade sobre tema nunca estudado', () => {
@@ -210,7 +228,7 @@ test('motor: recomendações escolhem método adequado e moderam tópicos domina
     topico({
       id: 'dominado', titulo: 'Dominado', estado: 'concluido', masteryPct: 95,
       masteryState: 'mastered', confidence: 5, lastStudiedAt: '2026-11-18T00:00:00Z',
-      exerciseCount: 25, accuracyPct: 90, nextReviewDate: '2026-12-20',
+        exerciseCount: 25, accuracyPct: 90, nextReviewDate: HOJE,
     }),
   ];
   const recs = engine.recommendTopics(topicos, EXAMES, { minutesPerDay: 90, sessionMinutes: 45 }, { today: HOJE, limit: 10 });
@@ -312,7 +330,7 @@ test('motor: limite diário de manutenção é configurável', () => {
   const dominado = topico({
     id: 'dom', estado: 'concluido', masteryPct: 95, masteryState: 'mastered',
     confidence: 5, exerciseCount: 20, accuracyPct: 90,
-    lastStudiedAt: '2026-11-18T00:00:00Z', nextReviewDate: '2026-12-20',
+    lastStudiedAt: '2026-11-18T00:00:00Z', nextReviewDate: HOJE,
   });
   const novo = topico({ id: 'novo' });
   const sem = engine.generate([dominado, novo], EXAMES, { minutesPerDay: 60, sessionMinutes: 30, maxMaintenancePerDay: 0 }, HOJE);
@@ -320,6 +338,112 @@ test('motor: limite diário de manutenção é configurável', () => {
   const com = engine.generate([dominado, novo], EXAMES, { minutesPerDay: 60, sessionMinutes: 30, maxMaintenancePerDay: 1 }, HOJE);
   assert.ok(com.daily.items.some((i) => i.topicId === 'dom'));
   assert.equal(com.daily.items.find((i) => i.topicId === 'dom').actionType, 'maintenance');
+});
+
+test('motor: a progressão de Matemática A segue os temas reais do catálogo', () => {
+  const topics = topicosCatalogo();
+  const byId = new Map(topics.map((topic) => [topic.id, topic]));
+  const exams = CATALOGO.exams.map((exam) => ({ ...exam, dataExame: '2027-06-18' }));
+  const phases = [
+    /geometria|vetor|retas?|conicas?/,
+    /funcao|trigonom/,
+    /limite|continuidad/,
+    /derivad|diferenci|integral|primitiv/,
+    /probabil|combinat|permut|arranj|binomio/,
+    /estatist/,
+    /sucess|progress/,
+  ];
+  const topicsInPhase = (pattern) => topics.filter((topic) => {
+    if (topic.kind !== 'topic' || topic.examId !== 'disc-mat') return false;
+    const parents = [];
+    let parent = byId.get(topic.parentId);
+    while (parent) {
+      if (parent.kind === 'theme' || parent.kind === 'subtheme') parents.unshift(parent.title);
+      parent = parent.parentId ? byId.get(parent.parentId) : null;
+    }
+    return pattern.test(parents.join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase());
+  });
+
+  for (const phase of phases) {
+    const recommendations = engine.recommendTopics(topics, exams, {}, { today: HOJE, limit: 100 });
+    const next = recommendations.find((item) => item.topic.disciplinaId === 'disc-mat' && !item.blocked && !item.maintenance);
+    assert.ok(next, `esperava uma recomendação desbloqueada para ${phase}`);
+    const topicPath = next.topicPath.join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    assert.match(topicPath, phase, `progressão inesperada: ${next.topicPath.join(' · ')}`);
+    assert.ok(next.method.objective);
+    assert.ok(next.suggestedDurationMin >= 10);
+    assert.ok(next.activityType);
+    assert.ok(next.priority >= 0 && next.priority <= 100);
+    for (const topic of topicsInPhase(phase)) topic.estado = 'concluido';
+  }
+});
+
+test('motor: catálogo real preserva progresso e limita recomendações a IDs existentes', () => {
+  const topics = topicosCatalogo();
+  const byId = new Map(topics.map((topic) => [topic.id, topic]));
+  const existingProgress = topics.find((topic) => {
+    if (topic.kind !== 'topic' || topic.examId !== 'disc-mat') return false;
+    let parent = byId.get(topic.parentId);
+    while (parent) {
+      if (parent.kind === 'theme' && /geometr/i.test(parent.title)) return true;
+      parent = parent.parentId ? byId.get(parent.parentId) : null;
+    }
+    return false;
+  });
+  if (existingProgress) {
+    existingProgress.estado = 'em_progresso';
+    existingProgress.masteryPct = 42;
+    existingProgress.learningHistory = [{ date: HOJE, masteryPct: 42 }];
+  }
+  const before = JSON.stringify(topics);
+  const recommendations = engine.recommendTopics(topics, CATALOGO.exams, {}, { today: HOJE, limit: 100 });
+  for (const exam of CATALOGO.exams) {
+    assert.ok(recommendations.some((item) => item.topic.examId === exam.id), `sem recomendações para ${exam.name}`);
+  }
+  const plan = engine.generate(topics, CATALOGO.exams, { minutesPerDay: 90, sessionMinutes: 30 }, HOJE);
+  const idSet = new Set(CATALOGO.nodes.map((node) => node.id));
+  assert.ok(plan.recommendations.length > 0);
+  for (const item of plan.recommendations) assert.ok(idSet.has(item.topicId), `ID inventado: ${item.topicId}`);
+  assert.equal(JSON.stringify(topics), before, 'a geração do plano não altera o progresso do estudante');
+  if (existingProgress) {
+    assert.equal(existingProgress.masteryPct, 42);
+    assert.deepEqual(existingProgress.learningHistory, [{ date: HOJE, masteryPct: 42 }]);
+  }
+});
+
+test('motor: plano semanal reserva prática de exame e intercala dificuldades', () => {
+  const topics = [
+    topico({ id: 'hard-a', titulo: 'Difícil A', difficulty: 5 }),
+    topico({ id: 'hard-b', titulo: 'Difícil B', difficulty: 5 }),
+    topico({ id: 'easy', titulo: 'Acessível', difficulty: 2 }),
+    topico({ id: 'normal', titulo: 'Normal', difficulty: 3 }),
+    topico({ id: 'normal-b', titulo: 'Normal B', difficulty: 3 }),
+    topico({ id: 'normal-c', titulo: 'Normal C', difficulty: 3 }),
+  ];
+  const plan = engine.generate(topics, EXAMES, { minutesPerDay: 90, sessionMinutes: 25 }, HOJE);
+  const weeklyItems = plan.week.flatMap((day) => day.items);
+  const examSessions = weeklyItems.filter((item) => item.activity === 'national_exam');
+  assert.equal(examSessions.length, 1);
+  assert.ok(examSessions[0].topicId);
+  assert.match(examSessions[0].objective, /exame nacional/);
+  for (const day of plan.week) assert.ok(day.totalMinutes <= 90);
+
+  const dailyTopics = plan.daily.items.map((item) => topics.find((topic) => topic.id === item.topicId));
+  assert.ok(!dailyTopics.some((topic, index) => (
+    index > 0
+    && Number(topic.difficulty) >= 4
+    && Number(dailyTopics[index - 1].difficulty) >= 4
+  )), 'evita colocar duas sessões difíceis em sequência quando há alternativas');
+});
+
+test('motor: conteúdo concluído aguarda revisão em vez de voltar sempre às sugestões', () => {
+  const concluido = topico({
+    id: 'concluido', estado: 'concluido', masteryPct: 70,
+    lastStudiedAt: '2026-11-19T00:00:00Z', nextReviewDate: '2026-12-20',
+  });
+  assert.equal(engine.recommendTopics([concluido], EXAMES, {}, { today: HOJE }).length, 0);
+  concluido.nextReviewDate = HOJE;
+  assert.equal(engine.recommendTopics([concluido], EXAMES, {}, { today: HOJE }).length, 1);
 });
 
 test('motor: sessão guarda método, autoavaliação e lapsos', () => {

@@ -401,6 +401,7 @@ function getTopic(id){ return state.topics.find(t=>t.id===id); }
 function topicLabel(id){ const t=getTopic(id); return t? t.titulo : ''; }
 function discLabel(id){ const e=getExam(id); return e? e.nome : 'Geral'; }
 function allTopicsFlat(){ return state.topics.filter(t=>(t.tipo==='topico' || t.kind==='topic') && !t.archived); }
+function engineTopics(){ return state.topics; }
 
 function topicStatusLabel(st){ return ({nao_iniciado:'Não iniciado', em_progresso:'Em estudo', concluido:'Concluído', precisa_revisao:'A rever'})[st]||st; }
 function topicStatusClass(st){ return ({nao_iniciado:'ex-badge-muted', em_progresso:'ex-badge-warn', concluido:'ex-badge-ok', precisa_revisao:'ex-badge-rev'})[st]||'ex-badge-muted'; }
@@ -420,7 +421,7 @@ function progressOverall() {
 function generateStudyPlan(keepHistory = true) {
   if (!window.ExamEngine) return null;
   if (keepHistory && state.activePlan) state.planHistory.unshift(state.activePlan);
-  const next = window.ExamEngine.generate(allTopicsFlat(), state.exams, state.settings, todayKey());
+  const next = window.ExamEngine.generate(engineTopics(), state.exams, state.settings, todayKey());
   state.activePlan = next;
   state.planHistory = state.planHistory.slice(0, 180);
   saveState();
@@ -435,16 +436,20 @@ function marcarSemanaNoHorario() {
   miniToast(`${result.placed.length} sessão(ões) colocadas no Horário${result.skipped.length ? ` · ${result.skipped.length} sem espaço` : ''}.`);
 }
 function plannedEntry(entry) {
-  const labels = { new: 'Aprender', revision: 'Revisão', practice: 'Prática' };
+  const labels = { new: 'Aprender', revision: 'Revisão', practice: 'Prática', national_exam: 'Exame nacional' };
   const topic = getTopic(entry.topicId);
   const method = entry.method || null;
   const methodBadge = `<span class="ex-plan-method">${esc(method?.label || labels[entry.activity] || entry.activity)}</span>`;
+  const topicPath = Array.isArray(entry.topicPath) && entry.topicPath.length
+    ? `<span class="ex-muted-sm">${esc(entry.topicPath.join(' · '))}</span>`
+    : '';
   const methodDetails = method && Array.isArray(method.steps) && method.steps.length
     ? `<details class="ex-plan-method-details"><summary>Como estudar · ${esc(method.label)}</summary><ol>${method.steps.map(s=>`<li>${esc(s)}</li>`).join('')}</ol>${method.prompt?`<p>${esc(method.prompt)}</p>`:''}</details>`
     : '';
   return `<article class="ex-plan-entry">
     <div class="ex-plan-entry-head">${methodBadge}<span class="ex-plan-type">${labels[entry.activity]||entry.activity}</span><span class="ex-priority">${entry.priority}/100</span><span class="ex-muted-sm">${esc(discLabel(entry.disciplinaId))} · ${entry.durationMin} min</span></div>
     <strong>${esc(topic?.titulo||'Tópico removido')}</strong>
+    ${topicPath}
     <p>${esc(entry.objective)}</p>
     ${methodDetails}
     <small>${esc(entry.reason)}</small>
@@ -453,7 +458,7 @@ function plannedEntry(entry) {
 }
 function ensureCurrentPlan() {
   if (!state.activePlan || state.activePlan.today !== todayKey() || !Array.isArray(state.activePlan.recommendations) || !state.activePlan.agenda) {
-    state.activePlan = window.ExamEngine?.generate(allTopicsFlat(), state.exams, state.settings, todayKey()) || null;
+    state.activePlan = window.ExamEngine?.generate(engineTopics(), state.exams, state.settings, todayKey()) || null;
   }
 }
 async function startPlannedSession(entryId) {
@@ -469,7 +474,7 @@ async function startPlannedSession(entryId) {
       try {
         const tasks = typeof read === 'function' ? read(`study-journal-tasks-${entry.date}`, []) : [];
         const calId = `${Date.now()}-exam-${Math.random().toString(36).slice(2,7)}`;
-        tasks.push({ id:calId, text:`${entry.activity==='revision'?'Rever':entry.activity==='practice'?'Exercícios:':'Estudar:'} ${topicLabel(entry.topicId)}`, subject:discLabel(entry.disciplinaId), category:'aula', done:false, origemExames:{ type:'session', sessionId:session.id } });
+        tasks.push({ id:calId, text:`${entry.activity==='revision'?'Rever':entry.activity==='national_exam'?'Exame nacional:':entry.activity==='practice'?'Exercícios:':'Estudar:'} ${topicLabel(entry.topicId)}`, subject:discLabel(entry.disciplinaId), category:'aula', done:false, origemExames:{ type:'session', sessionId:session.id } });
         await persistirTarefasDia(entry.date, tasks); session.calendarTaskId=calId;
       } catch { /* sessão mantém-se no Study Center mesmo se o calendário falhar */ }
     }
@@ -493,7 +498,8 @@ function startSuggestedSession(topicId, methodId = '') {
   const topic = getTopic(topicId);
   if (!topic) return;
   if (topic.ignoredUntil) { topic.ignoredUntil = ''; topic.updatedAt = Date.now(); }
-  const rec = window.ExamEngine?.recommendTopics([topic], state.exams, state.settings, { today: todayKey(), limit: 1 })[0];
+  const rec = window.ExamEngine?.recommendTopics(engineTopics(), state.exams, state.settings, { today: todayKey(), limit: 100 })
+    .find((item) => item.topic.id === topic.id);
   const method = rec?.method || window.ExamEngine?.pickStudyMethod(topic, { today: todayKey() }, { today: todayKey(), settings: state.settings });
   const activity = ['spaced_repetition', 'relearn', 'maintenance'].includes(method?.id)
     ? 'revision'
@@ -556,8 +562,8 @@ function openSessionCompletion(session) {
     topic.dificuldades=session.notas; topic.updatedAt=Date.now();
     if(session.activity==='revision') state.reviews.unshift({id:uid('review'),topicId:topic.id,disciplinaId:topic.disciplinaId,date:todayKey(),masteryPct:topic.masteryPct,accuracyPct:count?Math.round(100*Math.min(correct,count)/count):null,nextReviewDate:topic.nextReviewDate,createdAt:Date.now()});
     if(count){
-      state.practice.unshift({id:uid('exercise'),topicId:topic.id,disciplinaId:topic.disciplinaId,kind:'session',date:todayKey(),count,correct:Math.min(correct,count),accuracyPct:Math.round(100*Math.min(correct,count)/count),difficulty:session.difficulty,createdAt:Date.now()});
-      if(correct<count) state.issues.unshift({id:uid('iss'),tipo:'exercicio_dificil',disciplinaId:topic.disciplinaId,topicId:topic.id,titulo:`${count-correct} erro(s) em sessão`,descricao:`${correct}/${count} corretas. ${session.notas}`,resolucao:'',estado:'precisa_revisao',createdAt:Date.now(),updatedAt:Date.now()});
+      state.practice.unshift({id:uid('exercise'),topicId:topic.id,disciplinaId:topic.disciplinaId,kind:session.activity==='national_exam'?'national_exam':'session',date:todayKey(),count,correct:Math.min(correct,count),accuracyPct:Math.round(100*Math.min(correct,count)/count),difficulty:session.difficulty,createdAt:Date.now()});
+      if(correct<count) state.issues.unshift({id:uid('iss'),tipo:session.activity==='national_exam'?'erro_exame':'exercicio_dificil',disciplinaId:topic.disciplinaId,topicId:topic.id,titulo:`${count-correct} erro(s) em sessão`,descricao:`${correct}/${count} corretas. ${session.notas}`,resolucao:'',estado:'precisa_revisao',createdAt:Date.now(),updatedAt:Date.now()});
     }
     creditarSessaoNosTotais(session); close(); generateStudyPlan(true); refrescarEstatisticas(); miniToast('Sessão registada; domínio, revisão e plano semanal atualizados.');
   }); dlg.showModal();
@@ -587,7 +593,7 @@ function renderOverview(){
   const wrap = $('#exames-overview'); if(!wrap) return;
   ensureCurrentPlan();
   const prog = progressOverall();
-  const revs = window.ExamEngine ? window.ExamEngine.pendingReviews(allTopicsFlat()).length : 0;
+  const revs = window.ExamEngine ? window.ExamEngine.pendingReviews(engineTopics()).length : 0;
   const lastTopic = getTopic(state.ui.lastTopicId) || allTopicsFlat().sort((a,b)=>(b.ultimaAtividade||0)-(a.ultimaAtividade||0))[0];
   const examsHtml = state.exams.filter(e=>e.id!=='disc-geral').map(e=>{
     const d = daysUntil(e.dataExame);
@@ -599,10 +605,11 @@ function renderOverview(){
     return `<article class="ex-count-card" style="--ex-accent:${esc(e.cor||'#7AA7D9')}"><div class="ex-count-top"><span class="ex-count-name">${esc(e.nome)}</span><span class="ex-count-date">${e.dataExame?esc(fmtDate(e.dataExame)):'Data por definir'}</span></div><div class="ex-count-days">${esc(label)}</div><div class="ex-count-bottom"><span>Matéria <b>${coursePct}%</b></span><span>Domínio <b>${mastery}%</b></span></div><div class="ex-bar"><div style="width:${coursePct}%"></div></div></article>`;
   }).join('');
   const daily = state.activePlan?.daily?.items || [];
-  const recommendations = window.ExamEngine?.recommendTopics(allTopicsFlat(), state.exams, state.settings, { today: todayKey(), limit: 4 }) || [];
+  const recommendations = window.ExamEngine?.recommendTopics(engineTopics(), state.exams, state.settings, { today: todayKey(), limit: 4 }) || [];
   const focus = daily[0];
+  const suggestionActivity = { theory: 'Teoria', exercises: 'Exercícios', revision: 'Revisão', national_exam: 'Exame nacional' };
   const dailyHtml = daily.length ? daily.slice(1,4).map(x=>`<div class="ex-focus-queue"><span>${esc(discLabel(x.disciplinaId))}</span><strong>${esc(topicLabel(x.topicId)||'Tópico')}</strong><small>${x.durationMin} min · ${esc(x.method?.label || (x.activity==='revision'?'Revisão':x.activity==='practice'?'Prática':'Aprendizagem'))}</small><button type="button" class="ex-btn ex-btn-sm" data-plan-start="${esc(x.id)}">Iniciar</button></div>`).join('') : '<div class="ex-empty">Sem sessões restantes para hoje.</div>';
-  const attentionHtml = recommendations.map((r)=>`<div class="ex-recommendation"><div class="ex-recommendation-title"><strong>${esc(r.topic.titulo)}</strong><span>${r.priority}/100</span></div><small>${esc(discLabel(r.topic.disciplinaId))} · ${esc(r.method.label)} · domínio ${Number(r.topic.masteryPct)||0}%${r.blocked?' · pré-requisitos':''}</small><p>${esc(r.reasons.slice(0,2).join(' · ')||'Consolidação recomendada')}</p><div class="ex-recommendation-actions"><button type="button" class="ex-btn ex-btn-sm" data-review-suggest="${esc(r.topic.id)}" data-review-method="${esc(r.method.id)}">Estudar</button><button type="button" class="ex-btn ex-btn-sm" data-suggest-snooze="${esc(r.topic.id)}">Adiar</button></div></div>`).join('') || '<div class="ex-empty">As recomendações aparecem quando existirem tópicos no programa.</div>';
+  const attentionHtml = recommendations.map((r)=>`<div class="ex-recommendation"><div class="ex-recommendation-title"><strong>${esc(r.topic.titulo)}</strong><span>${r.priority}/100</span></div><small>${esc(discLabel(r.topic.disciplinaId))} · ${esc(r.topicPath.join(' · ')||'Programa')} · ${esc(suggestionActivity[r.activityType]||r.activityType)} · ${esc(r.method.label)} · ${r.suggestedDurationMin} min · domínio ${Number(r.topic.masteryPct)||0}%${r.blocked?' · pré-requisitos':''}</small><p>${esc(r.reasons.slice(0,2).join(' · ')||'Consolidação recomendada')}</p><p>${esc(r.method.objective)}</p><div class="ex-recommendation-actions"><button type="button" class="ex-btn ex-btn-sm" data-review-suggest="${esc(r.topic.id)}" data-review-method="${esc(r.method.id)}">Estudar</button><button type="button" class="ex-btn ex-btn-sm" data-suggest-snooze="${esc(r.topic.id)}">Adiar</button></div></div>`).join('') || '<div class="ex-empty">As recomendações aparecem quando existirem tópicos no programa.</div>';
   const bySubject = state.exams.filter(e=>e.id!=='disc-geral').map(e=>{
     const ts=allTopicsFlat().filter(t=>t.disciplinaId===e.id); const pct=ts.length?Math.round(ts.filter(t=>t.estado!=='nao_iniciado').length/ts.length*100):0;
     return `<div class="ex-subject-progress"><div><span>${esc(e.nome)}</span><strong>Estudado ${pct}% · Domínio ${ts.length?Math.round(ts.reduce((n,t)=>n+(Number(t.masteryPct)||0),0)/ts.length):0}%</strong></div><div class="ex-bar"><div style="width:${pct}%;background:${esc(e.cor||'#8994a8')}"></div></div></div>`;
@@ -1209,12 +1216,13 @@ function renderPractice(){
 
 function renderRevisao(){
   const wrap = $('#exames-revisao'); if(!wrap) return;
-  const pending = window.ExamEngine?.pendingReviews(allTopicsFlat()) || [];
+  const pending = window.ExamEngine?.pendingReviews(engineTopics()) || [];
   const pendingHtml = `<section class="ex-card"><div class="ex-section-head"><div><h3>Revisões pendentes hoje</h3><span class="ex-muted-sm">Intervalos adaptativos: 1, 3, 7, 14 e 30+ dias.</span></div><span class="ex-badge-count">${pending.length}</span></div><div class="ex-list">${pending.length?pending.map(({topic,daysLate,score})=>`<div class="ex-row"><div class="ex-row-main"><strong>${esc(topic.titulo)}</strong><div class="ex-row-meta"><span>${esc(discLabel(topic.disciplinaId))}</span><span>Domínio ${Number(topic.masteryPct)||0}%</span><span>${daysLate?`${daysLate} dia(s) de atraso`:'Hoje'}</span><span>Prioridade ${score}/100</span></div></div><button type="button" class="ex-btn ex-btn-primary" data-review-topic="${esc(topic.id)}">Rever e registar</button></div>`).join(''):'<div class="ex-empty">Sem revisões vencidas. Continua a registar os resultados das sessões.</div>'}</div></section>`;
-  const recommendations = window.ExamEngine?.recommendTopics(allTopicsFlat(), state.exams, state.settings, { today: todayKey(), limit: 8 }) || [];
+  const recommendations = window.ExamEngine?.recommendTopics(engineTopics(), state.exams, state.settings, { today: todayKey(), limit: 8 }) || [];
   const smart = recommendations.filter(r=>!r.maintenance).slice(0,4);
   const maintenance = recommendations.filter(r=>r.maintenance).slice(0,4);
-  const suggestionRow = (r,label) => `<div class="ex-row"><div class="ex-row-main"><strong>${esc(r.topic.titulo)}</strong><div class="ex-row-meta"><span>${esc(discLabel(r.topic.disciplinaId))}</span><span>${esc(r.method.label)}</span><span>Prioridade ${r.priority}/100</span><span>${esc(r.reasons.slice(0,2).join(' · ')||'Consolidação recomendada')}</span></div></div><div class="ex-row-actions"><button type="button" class="ex-btn ex-btn-sm" data-review-suggest="${esc(r.topic.id)}" data-review-method="${esc(r.method.id)}">${label}</button><button type="button" class="ex-btn ex-btn-sm" data-suggest-snooze="${esc(r.topic.id)}">Adiar</button></div></div>`;
+  const suggestionActivity = { theory: 'Teoria', exercises: 'Exercícios', revision: 'Revisão', national_exam: 'Exame nacional' };
+  const suggestionRow = (r,label) => `<div class="ex-row"><div class="ex-row-main"><strong>${esc(r.topic.titulo)}</strong><div class="ex-row-meta"><span>${esc(discLabel(r.topic.disciplinaId))} · ${esc(r.topicPath.join(' · ')||'Programa')}</span><span>${esc(suggestionActivity[r.activityType]||r.activityType)} · ${esc(r.method.label)} · ${r.suggestedDurationMin} min</span><span>Prioridade ${r.priority}/100</span><span>${esc(r.reasons.slice(0,2).join(' · ')||'Consolidação recomendada')}</span><span>${esc(r.method.objective)}</span></div></div><div class="ex-row-actions"><button type="button" class="ex-btn ex-btn-sm" data-review-suggest="${esc(r.topic.id)}" data-review-method="${esc(r.method.id)}">${label}</button><button type="button" class="ex-btn ex-btn-sm" data-suggest-snooze="${esc(r.topic.id)}">Adiar</button></div></div>`;
   const suggestionsHtml = `<section class="ex-card"><div class="ex-section-head"><div><span class="ex-eyebrow">MÉTODO + MOTIVO</span><h3>O que estudar a seguir</h3></div><span class="ex-muted-sm">${smart.length} sugestões</span></div><div class="ex-list">${smart.length?smart.map(r=>suggestionRow(r,'Estudar')).join(''):'<div class="ex-empty">Sem sugestões para agora.</div>'}</div></section>`;
   const maintenanceHtml = maintenance.length ? `<section class="ex-card"><div class="ex-section-head"><div><span class="ex-eyebrow">MANUTENÇÃO</span><h3>Tópicos dominados</h3></div><span class="ex-muted-sm">Carga mínima</span></div><div class="ex-list">${maintenance.map(r=>suggestionRow(r,'Rever')).join('')}</div></section>` : '';
   const discOpts = state.exams.map(e=>`<option value="${esc(e.id)}" ${ui.revFilterDisc===e.id?'selected':''}>${esc(e.nome)}</option>`).join('');
@@ -1653,7 +1661,7 @@ function bindSessionActions(root){
 function renderBadges(){
   const prog = progressOverall();
   const mats = state.materials.length;
-  const revs = window.ExamEngine?.pendingReviews(allTopicsFlat()).length || 0;
+  const revs = window.ExamEngine?.pendingReviews(engineTopics()).length || 0;
   const errs = state.issues.filter(i=>['erro_teste','erro_exame','exercicio_dificil','duvida'].includes(i.tipo) && i.estado!=='resolvido').length;
   const set = (name, val)=>{ const b=document.querySelector(`[data-exame-badge="${name}"]`); if(!b) return; if(!val){b.hidden=true;} else {b.hidden=false; b.textContent=String(val);} };
   set('plan', state.sessions.filter(s=>!s.concluida).length || '');
@@ -1663,7 +1671,7 @@ function renderBadges(){
 
 function renderAnalytics(){
   const wrap=$('#exames-analytics');if(!wrap)return;
-  const topics=allTopicsFlat();const pending=window.ExamEngine?.pendingReviews(topics)||[];
+  const topics=allTopicsFlat();const pending=window.ExamEngine?.pendingReviews(engineTopics())||[];
   const sessions=state.sessions.filter(s=>s.concluida);
   const practice=state.practice;
   const totalExercises=practice.reduce((n,p)=>n+(Number(p.count)||0),0);
@@ -1718,7 +1726,7 @@ function ligar(){
   state = mergeCatalogState(loadState());
   if (storedRaw !== JSON.stringify(state)) exWrite(STORE_KEY,state);
   if (!state.activePlan || state.activePlan.today !== todayKey()) {
-    state.activePlan = window.ExamEngine?.generate(allTopicsFlat(),state.exams,state.settings,todayKey()) || null;
+    state.activePlan = window.ExamEngine?.generate(engineTopics(),state.exams,state.settings,todayKey()) || null;
     exWrite(STORE_KEY,state);
   }
   reconciliarSessoesConcluidas();
@@ -1793,7 +1801,7 @@ window.Exames = {
   getTodayPlan(){ return state?.activePlan?.daily?.items || []; },
   startPlanSession(id){ return startPlannedSession(id); },
   completePlanItem(id){ return startPlannedSession(id); },
-  getPendingReviews(){ return window.ExamEngine?.pendingReviews(allTopicsFlat()) || []; },
+  getPendingReviews(){ return window.ExamEngine?.pendingReviews(engineTopics()) || []; },
 };
 
 })();

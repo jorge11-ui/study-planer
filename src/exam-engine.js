@@ -133,6 +133,196 @@
     return 'scheduled';
   }
 
+  function textoNormalizado(value) {
+    return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  }
+
+  function hierarquiaDe(topic, byId) {
+    const caminho = [];
+    const vistos = new Set([topic.id]);
+    let atual = topic;
+    while (atual?.parentId && byId.has(atual.parentId) && !vistos.has(atual.parentId)) {
+      atual = byId.get(atual.parentId);
+      vistos.add(atual.id);
+      caminho.unshift(atual);
+    }
+    return caminho;
+  }
+
+  function contextoAprendizagem(topics, exams) {
+    const byId = new Map(topics.map((topic) => [topic.id, topic]));
+    const examById = new Map(exams.map((exam) => [exam.id, exam]));
+    const siblings = new Map();
+    const mathStageById = new Map();
+    const mathStagesByExam = new Map();
+
+    topics.forEach((topic, index) => {
+      if (!isTopic(topic) || !topic.parentId) return;
+      if (!siblings.has(topic.parentId)) siblings.set(topic.parentId, []);
+      siblings.get(topic.parentId).push({ topic, index });
+    });
+
+    function stageFor(topic) {
+      const exam = examById.get(topic.disciplinaId || topic.examId);
+      if (!/matematica/.test(textoNormalizado(exam?.name || exam?.nome))) return null;
+      const fases = [
+        /geometria|vetor|retas?|conicas?/,
+        /funcao|trigonom/,
+        /limite|continuidad/,
+        /derivad|diferenci|integral|primitiv/,
+        /probabil|combinat|permut|arranj|binomio/,
+        /estatist/,
+        /sucess|progress/,
+      ];
+      const faseDoTexto = (value) => fases.findIndex((pattern) => pattern.test(textoNormalizado(value)));
+      const caminho = hierarquiaDe(topic, byId);
+      const capitulos = caminho.filter((node) => node.kind === 'theme' || node.kind === 'subtheme');
+      for (let index = capitulos.length - 1; index >= 0; index -= 1) {
+        const fase = faseDoTexto(capitulos[index].titulo || capitulos[index].title);
+        if (fase >= 0) return fase;
+      }
+      return null;
+    }
+
+    topics.forEach((topic) => {
+      if (!isTopic(topic) || topic.archived) return;
+      const fase = stageFor(topic);
+      if (fase === null) return;
+      const examId = topic.disciplinaId || topic.examId;
+      mathStageById.set(topic.id, fase);
+      if (!mathStagesByExam.has(examId)) mathStagesByExam.set(examId, []);
+      mathStagesByExam.get(examId).push(topic);
+    });
+
+    const faseAtualPorExame = new Map();
+    mathStagesByExam.forEach((courseTopics, examId) => {
+      const pendentes = courseTopics
+        .filter((topic) => !topicoCoberto(topic))
+        .map((topic) => mathStageById.get(topic.id));
+      if (pendentes.length) faseAtualPorExame.set(examId, Math.min(...pendentes));
+    });
+
+    return { byId, examById, siblings, mathStageById, faseAtualPorExame };
+  }
+
+  function topicoCoberto(topic) {
+    return topic.estado === 'concluido' || mastery(topic) >= 60;
+  }
+
+  function topicUrgente(topic, scored) {
+    if (['overdue', 'due_today', 'due_soon'].includes(scored.dueState)) return true;
+    if (accuracyValue(topic) !== null && accuracyValue(topic) < 0.65) return true;
+    if (Number(topic.reviewLapses) >= 2) return true;
+    return Array.isArray(topic.performanceHistory)
+      && topic.performanceHistory.slice(-3).filter((entry) => Number(entry?.accuracyPct) < 60).length >= 2;
+  }
+
+  function avaliarTopico(topic, topics, settings, today, learning) {
+    const exam = learning.examById.get(topic.disciplinaId || topic.examId);
+    const scored = scoreTopic(topic, {
+      today,
+      examDate: exam?.dataExame,
+      weights: settings.priorityWeights,
+    });
+    const explicitPrereqs = topic.blockedBy || topic.prerequisiteIds || [];
+    const missingExplicit = explicitPrereqs.filter((id) => !learning.byId.has(id) || mastery(learning.byId.get(id)) < 60);
+    const siblings = learning.siblings.get(topic.parentId) || [];
+    const topicIndex = siblings.findIndex((entry) => entry.topic.id === topic.id);
+    const earlierSiblings = topicIndex < 0 ? [] : siblings.slice(0, topicIndex)
+      .map((entry) => entry.topic)
+      .filter((sibling) => !topicoCoberto(sibling));
+    const examId = topic.disciplinaId || topic.examId;
+    const phase = learning.mathStageById.get(topic.id);
+    const currentPhase = learning.faseAtualPorExame.get(examId);
+    const waitingForMathSequence = currentPhase !== undefined
+      && (phase === undefined || phase > currentPhase);
+    const urgent = topicUrgente(topic, scored);
+    const progressionBlocked = !urgent && (earlierSiblings.length > 0 || waitingForMathSequence);
+    const blocked = missingExplicit.length > 0 || progressionBlocked;
+    const covered = topicoCoberto(topic);
+    const reasons = [...scored.reasons];
+    const reasonCodes = [...scored.reasonCodes];
+
+    if (missingExplicit.length) {
+      const prerequisite = learning.byId.get(missingExplicit[0]);
+      reasons.unshift(prerequisite
+        ? `pré-requisito por consolidar: ${prerequisite.titulo || prerequisite.title}`
+        : 'pré-requisito em falta');
+      reasonCodes.push('blocked_prerequisite');
+    } else if (progressionBlocked && earlierSiblings.length) {
+      reasons.unshift(`consolida primeiro ${earlierSiblings[0].titulo || earlierSiblings[0].title}`);
+      reasonCodes.push('catalog_sequence');
+    } else if (progressionBlocked) {
+      const next = topics.find((candidate) => (
+        (candidate.disciplinaId || candidate.examId) === examId
+        && learning.mathStageById.get(candidate.id) === currentPhase
+        && !topicoCoberto(candidate)
+      ));
+      const path = next && hierarquiaDe(next, learning.byId)
+        .filter((node) => node.kind === 'theme' || node.kind === 'subtheme')
+        .map((node) => node.titulo || node.title)
+        .filter(Boolean);
+      reasons.unshift(path?.length
+        ? `segue a sequência do programa: consolida ${path.join(' · ')}`
+        : 'segue a sequência pedagógica do programa');
+      reasonCodes.push('learning_sequence');
+    } else if (phase !== undefined && phase === currentPhase) {
+      const path = hierarquiaDe(topic, learning.byId)
+        .filter((node) => node.kind === 'theme' || node.kind === 'subtheme')
+        .map((node) => node.titulo || node.title)
+        .filter(Boolean);
+      if (path.length) reasons.unshift(`próxima etapa da sequência: ${path.join(' · ')}`);
+      reasonCodes.push('learning_sequence');
+    }
+
+    const maintenance = isMasteredTopic(topic);
+    const priority = maintenance
+      ? Math.min(scored.score, 55)
+      : blocked
+        ? Math.min(scored.score, 45)
+        : covered && !urgent
+          ? Math.min(scored.score, 30)
+        : scored.score;
+    if (covered && !urgent && !maintenance) {
+      reasons.push('conteúdo já concluído; aguarda revisão ou sinais de dificuldade');
+      reasonCodes.push('content_covered');
+    }
+    const method = pickStudyMethod(topic, scored, { today, settings });
+    const chapter = hierarquiaDe(topic, learning.byId)
+      .filter((node) => node.kind === 'theme' || node.kind === 'subtheme')
+      .map((node) => node.titulo || node.title)
+      .filter(Boolean);
+
+    return {
+      topic,
+      exam,
+      ...scored,
+      score: scored.score,
+      priority,
+      reasons,
+      reasonCodes: [...new Set(reasonCodes)],
+      blocked,
+      maintenance,
+      covered,
+      urgent,
+      method,
+      actionType: method.id,
+      activityType: method.id === 'new_learning' ? 'theory'
+        : ['spaced_repetition', 'relearn', 'maintenance'].includes(method.id) ? 'revision'
+          : 'exercises',
+      suggestedDurationMin: method.estimatedMin,
+      topicPath: chapter,
+    };
+  }
+
+  function maintenanceIsDue(topic, today, scored) {
+    return scored.dueState === 'overdue'
+      || scored.dueState === 'due_today'
+      || scored.dueState === 'due_soon'
+      || !topic.lastStudiedAt
+      || lastDays(topic, today) >= 21;
+  }
+
   function evidenceGapOf(t) {
     if (!t.lastStudiedAt && !exerciseCount(t) && mastery(t) === 0) return 0;
     return clamp(1 - Math.min(1, exerciseCount(t) / 20) * .8, .2, 1);
@@ -198,54 +388,28 @@
       actionType: row.actionType,
       method: row.method,
       suggestedDurationMin: row.suggestedDurationMin,
+      objective: row.method.objective,
+      activityType: row.activityType,
+      topicPath: row.topicPath,
     };
   }
 
   function recommendTopics(topics, exams, settings = {}, context = {}) {
     const today = context.today || dateKey(Date.now());
-    const byId = new Map(topics.map(t => [t.id, t]));
-    const examFor = (id) => exams.find(e => e.id === id);
+    const learning = contextoAprendizagem(topics, exams);
+    const recommendationSettings = context.weights
+      ? { ...settings, priorityWeights: context.weights }
+      : settings;
     const limit = clamp(Number(context.limit || 12), 1, 100);
 
     return topics
       .filter(t => isTopic(t) && !t.archived && !(t.ignoredUntil && t.ignoredUntil > today))
-      .map(t => {
-        const exam = examFor(t.disciplinaId || t.examId);
-        const scored = scoreTopic(t, {
-          today,
-          examDate: exam && exam.dataExame,
-          weights: context.weights || settings.priorityWeights,
-        });
-        const blocked = (t.blockedBy || t.prerequisiteIds || [])
-          .some(id => !byId.has(id) || mastery(byId.get(id)) < 60);
-        const maintenance = isMasteredTopic(t);
-        const method = pickStudyMethod(t, scored, { today, settings });
-        const priority = maintenance
-          ? Math.min(scored.score, 55)
-          : blocked
-            ? Math.min(scored.score, 45)
-            : scored.score;
-        const reasons = blocked && !scored.reasons.some((r) => /pré-requisito/i.test(r))
-          ? ['pré-requisitos por consolidar', ...scored.reasons]
-          : scored.reasons;
-        const reasonCodes = blocked && !scored.reasonCodes.includes('blocked_prerequisite')
-          ? [...scored.reasonCodes, 'blocked_prerequisite']
-          : scored.reasonCodes;
-
-        return {
-          topic: t,
-          exam,
-          ...scored,
-          priority,
-          reasons,
-          reasonCodes,
-          blocked,
-          maintenance,
-          method,
-          actionType: method.id,
-          suggestedDurationMin: method.estimatedMin,
-        };
-      })
+      .map(t => avaliarTopico(t, topics, recommendationSettings, today, learning))
+      .filter(row => (
+        row.topic.estado !== 'concluido'
+        || row.urgent
+        || (row.maintenance && maintenanceIsDue(row.topic, today, row))
+      ) && (!row.maintenance || maintenanceIsDue(row.topic, today, row)))
       // Tópicos com pré-requisitos por consolidar nunca passam à frente de
       // uma ação que o aluno pode executar já.
       .sort((a, b) => (Number(a.blocked) - Number(b.blocked)) || b.priority - a.priority || a.topic.id.localeCompare(b.topic.id))
@@ -384,21 +548,23 @@
     const minutesPerDay = clamp(Number(settings.minutesPerDay || 90), 20, 720);
     const sessionMin = clamp(Number(settings.sessionMinutes || 45), 15, 120);
     const maxMaintenance = clamp(Number(settings.maxMaintenancePerDay ?? 1), 0, 3);
-    const byId = new Map(topics.map(t=>[t.id,t]));
-    const eligible = topics.filter(t => isTopic(t) && !t.archived
-      && !(t.blockedBy||t.prerequisiteIds||[]).some(id=>!byId.has(id)||mastery(byId.get(id))<60));
+    const learning = contextoAprendizagem(topics, exams);
+    const eligible = topics.filter(t => isTopic(t) && !t.archived);
     const examFor = (id) => exams.find(e => e.id === id);
-    const scores = eligible.map(t => {
-      const exam = examFor(t.disciplinaId || t.examId);
-      const scored = scoreTopic(t, { today: startDate, examDate: exam && exam.dataExame, weights:settings.priorityWeights });
-      const method = pickStudyMethod(t, scored, { today: startDate, settings });
-      return { topic: t, ...scored, exam, method };
-    }).sort((a,b) => b.score - a.score || a.topic.id.localeCompare(b.topic.id));
+    const scores = eligible
+      .map(t => avaliarTopico(t, topics, settings, startDate, learning))
+      .filter(row => (
+        row.topic.estado !== 'concluido'
+        || row.urgent
+        || (row.maintenance && maintenanceIsDue(row.topic, startDate, row))
+      ) && (!row.maintenance || maintenanceIsDue(row.topic, startDate, row)))
+      .sort((a,b) => b.priority - a.priority || a.topic.id.localeCompare(b.topic.id));
     const plans = [];
     const disciplineLoad = new Map();
     const subjectWeekly = new Map(exams.map(e=>[e.id,Math.max(0,Number(e.weeklyMinutes)||0)]));
     const planningLoad = new Map();
     const nextPlanned = new Map();
+    let lastDifficulty = null;
     const start = new Date(`${startDate}T00:00:00Z`);
     const mondayOffset = (start.getUTCDay() + 6) % 7;
     const planStart = days === 7 ? utcDateKey(start.getTime() - mondayOffset * DAY) : startDate;
@@ -417,6 +583,7 @@
         const ranked = scores.filter(x => {
           if (usedToday.has(x.topic.id) || (nextPlanned.get(x.topic.id) || date) > date) return false;
           if (x.topic.ignoredUntil && x.topic.ignoredUntil > date) return false;
+          if (x.blocked) return false;
           if (x.maintenance && maintenanceToday >= maxMaintenance) return false;
           const subject=x.topic.disciplinaId||x.topic.examId;
           const weekly=subjectWeekly.get(subject);
@@ -424,11 +591,15 @@
           return (planningLoad.get(subject)||0) < cap;
         }).sort((a,b) => {
           const loadRatio=(x)=>{const subject=x.topic.disciplinaId||x.topic.examId;const weekly=subjectWeekly.get(subject);const cap=days===1?minutesPerDay:(weekly>0?weekly*days/7:(minutesPerDay*days/Math.max(1,exams.length)));return cap?(planningLoad.get(subject)||0)/cap:0;};
-          const effective = (x) => x.maintenance ? Math.min(x.score, 55) : x.score;
+          const effective = (x) => x.priority;
+          const difficultyPenalty = (x) => (
+            lastDifficulty >= 4 && Number(x.topic.estimatedDifficulty || x.topic.difficulty || 3) >= 4 ? 18 : 0
+          );
           // Mistura suave: depois de escolher um método, dá preferência a outro
           // tipo de sessão no mesmo dia, sem nunca sobrepor prioridade real.
           const repeated = (x) => items.filter((it) => (it.actionType || '') === x.method.id).length;
-          return (effective(b) - loadRatio(b)*24 - repeated(b)*7) - (effective(a) - loadRatio(a)*24 - repeated(a)*7);
+          return (effective(b) - difficultyPenalty(b) - loadRatio(b)*24 - repeated(b)*7)
+            - (effective(a) - difficultyPenalty(a) - loadRatio(a)*24 - repeated(a)*7);
         });
         const best = ranked[0]; if (!best) break;
         const subject=best.topic.disciplinaId||best.topic.examId;
@@ -445,7 +616,7 @@
             ? 'revision'
             : 'practice';
         const reason = best.reasons.length
-          ? `Prioridade ${best.score >= 70 ? 'elevada' : best.score >= 45 ? 'média' : 'regular'}: ${best.reasons.slice(0, 2).join(' e ')}.`
+          ? `Prioridade ${best.priority >= 70 ? 'elevada' : best.priority >= 45 ? 'média' : 'regular'}: ${best.reasons.slice(0, 2).join(' e ')}.`
           : `Reforço planeado com base na importância do conteúdo e proximidade do exame (${best.daysLeft} dias).`;
         const entry = {
           id: `${date}-${best.topic.id}-${items.length}`,
@@ -456,17 +627,20 @@
           durationMin: duration,
           activity,
           actionType: method.id,
-          priority: best.score,
+          activityType: best.activityType,
+          priority: best.priority,
           objective: method.objective,
           reason,
           reasonCodes: best.reasonCodes || [],
           dueState: best.dueState,
           confidenceRisk: best.confidenceRisk,
           method: { id: method.id, label: method.label, short: method.short, steps: method.steps, prompt: method.prompt },
+          topicPath: best.topicPath,
           generatedAt: Date.now(),
         };
         items.push(entry); usedToday.add(best.topic.id); remaining -= duration;
         if (best.maintenance) maintenanceToday += 1;
+        lastDifficulty = Number(best.topic.estimatedDifficulty || best.topic.difficulty || 3);
         disciplineLoad.set(subject, (disciplineLoad.get(subject) || 0) + duration);
         planningLoad.set(subject,(planningLoad.get(subject)||0)+duration);
         const gap = method.id === 'maintenance'
@@ -476,7 +650,36 @@
             : mastery(best.topic) < 60 ? 1 : mastery(best.topic) < 80 ? 3 : mastery(best.topic) < 95 ? 7 : 14;
         nextPlanned.set(best.topic.id,utcDateKey(Date.parse(`${date}T00:00:00Z`)+gap*DAY));
       }
-      plans.push({ date, items, totalMinutes: items.reduce((n,x)=>n+x.durationMin,0), goals: [`Completar ${items.length} sessão(ões)`, 'Registar exercícios e confiança no fim de cada sessão'] });
+      plans.push({
+        date,
+        items,
+        totalMinutes: items.reduce((n,x)=>n+x.durationMin,0),
+        goals: [
+          `Tópicos principais: ${[...new Set(items.map((item) => item.topicTitle))].join(', ') || 'sem tópicos disponíveis'}`,
+          'Registar exercícios e confiança no fim de cada sessão',
+        ],
+      });
+    }
+    if (days === 7) {
+      const entries = plans.flatMap((day) => day.items);
+      if (entries.length >= 3) {
+        const upcoming = entries.filter((entry) => entry.date > startDate);
+        const candidates = upcoming.length ? upcoming : entries;
+        const selected = candidates[Math.floor((candidates.length - 1) / 2)];
+        const topic = learning.byId.get(selected.topicId);
+        const title = topic?.titulo || topic?.title || 'conteúdo recomendado';
+        selected.activity = 'national_exam';
+        selected.actionType = 'national_exam_practice';
+        selected.activityType = 'national_exam';
+        selected.objective = `Resolver questões de exame nacional sobre ${title} e analisar cada erro.`;
+        selected.reason = `Sessão semanal reservada para exercícios de exame nacional, usando o tópico ${title} do programa.`;
+        selected.method = {
+          ...METHOD_DEFS.practice,
+          id: 'national_exam_practice',
+          label: 'Exercícios de exame nacional',
+          objective: selected.objective,
+        };
+      }
     }
     return plans;
   }
