@@ -466,6 +466,14 @@ async function startPlannedSession(entryId) {
     || state.activePlan?.week?.flatMap(x=>x.items).find(x=>x.id===entryId)
     || state.activePlan?.month?.flatMap(x=>x.items).find(x=>x.id===entryId);
   if (!entry) return;
+  const recommendation = (window.ExamEngine?.recommendTopics(engineTopics(), state.exams, state.settings, { today: todayKey(), limit: 100 }) || [])
+    .find((item) => item.topic.id === entry.topicId);
+  if (!recommendation || recommendation.blocked) {
+    generateStudyPlan(false);
+    renderAll();
+    miniToast(recommendation?.reasons?.[0] || 'A sessão já não está disponível; o plano foi atualizado.', 'warn');
+    return;
+  }
   let session = state.sessions.find(s=>s.planItemId===entry.id);
   if (!session) {
     session = { id:uid('sess'), planItemId:entry.id, disciplinaId:entry.disciplinaId, topicId:entry.topicId, data:entry.date, duracaoMin:entry.durationMin, activity:entry.activity, objetivo:entry.objective, methodId:entry.method?.id||'', methodLabel:entry.method?.label||'', methodSteps:entry.method?.steps||[], methodPrompt:entry.method?.prompt||'', selfRating:0, notas:'', concluida:false, createdAt:Date.now(), updatedAt:Date.now(), calendarTaskId:null, calendarDate:entry.date };
@@ -490,16 +498,21 @@ function snoozeSuggestedTopic(topicId, days = 1) {
   topic.ignoredUntil = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
   topic.recommendationHistory = [...(Array.isArray(topic.recommendationHistory) ? topic.recommendationHistory : []), { date: todayKey(), action: 'snoozed' }].slice(-20);
   topic.updatedAt = Date.now();
-  saveState();
+  if (!generateStudyPlan(false)) saveState();
+  renderAll();
   miniToast('Tópico adiado. Volta a aparecer nas recomendações amanhã.');
 }
 
 function startSuggestedSession(topicId, methodId = '') {
   const topic = getTopic(topicId);
   if (!topic) return;
-  if (topic.ignoredUntil) { topic.ignoredUntil = ''; topic.updatedAt = Date.now(); }
   const rec = window.ExamEngine?.recommendTopics(engineTopics(), state.exams, state.settings, { today: todayKey(), limit: 100 })
     .find((item) => item.topic.id === topic.id);
+  if (!rec || rec.blocked) {
+    miniToast(rec?.reasons?.[0] || 'Esta sugestão já não está disponível. Atualiza as recomendações.', 'warn');
+    return;
+  }
+  if (topic.ignoredUntil) { topic.ignoredUntil = ''; topic.updatedAt = Date.now(); }
   const method = rec?.method || window.ExamEngine?.pickStudyMethod(topic, { today: todayKey() }, { today: todayKey(), settings: state.settings });
   const activity = ['spaced_repetition', 'relearn', 'maintenance'].includes(method?.id)
     ? 'revision'
@@ -565,7 +578,7 @@ function openSessionCompletion(session) {
       state.practice.unshift({id:uid('exercise'),topicId:topic.id,disciplinaId:topic.disciplinaId,kind:session.activity==='national_exam'?'national_exam':'session',date:todayKey(),count,correct:Math.min(correct,count),accuracyPct:Math.round(100*Math.min(correct,count)/count),difficulty:session.difficulty,createdAt:Date.now()});
       if(correct<count) state.issues.unshift({id:uid('iss'),tipo:session.activity==='national_exam'?'erro_exame':'exercicio_dificil',disciplinaId:topic.disciplinaId,topicId:topic.id,titulo:`${count-correct} erro(s) em sessão`,descricao:`${correct}/${count} corretas. ${session.notas}`,resolucao:'',estado:'precisa_revisao',createdAt:Date.now(),updatedAt:Date.now()});
     }
-    creditarSessaoNosTotais(session); close(); generateStudyPlan(true); refrescarEstatisticas(); miniToast('Sessão registada; domínio, revisão e plano semanal atualizados.');
+    creditarSessaoNosTotais(session); close(); generateStudyPlan(true); renderAll(); miniToast('Sessão registada; domínio, revisão e plano semanal atualizados.');
   }); dlg.showModal();
 }
 
@@ -609,7 +622,7 @@ function renderOverview(){
   const focus = daily[0];
   const suggestionActivity = { theory: 'Teoria', exercises: 'Exercícios', revision: 'Revisão', national_exam: 'Exame nacional' };
   const dailyHtml = daily.length ? daily.slice(1,4).map(x=>`<div class="ex-focus-queue"><span>${esc(discLabel(x.disciplinaId))}</span><strong>${esc(topicLabel(x.topicId)||'Tópico')}</strong><small>${x.durationMin} min · ${esc(x.method?.label || (x.activity==='revision'?'Revisão':x.activity==='practice'?'Prática':'Aprendizagem'))}</small><button type="button" class="ex-btn ex-btn-sm" data-plan-start="${esc(x.id)}">Iniciar</button></div>`).join('') : '<div class="ex-empty">Sem sessões restantes para hoje.</div>';
-  const attentionHtml = recommendations.map((r)=>`<div class="ex-recommendation"><div class="ex-recommendation-title"><strong>${esc(r.topic.titulo)}</strong><span>${r.priority}/100</span></div><small>${esc(discLabel(r.topic.disciplinaId))} · ${esc(r.topicPath.join(' · ')||'Programa')} · ${esc(suggestionActivity[r.activityType]||r.activityType)} · ${esc(r.method.label)} · ${r.suggestedDurationMin} min · domínio ${Number(r.topic.masteryPct)||0}%${r.blocked?' · pré-requisitos':''}</small><p>${esc(r.reasons.slice(0,2).join(' · ')||'Consolidação recomendada')}</p><p>${esc(r.method.objective)}</p><div class="ex-recommendation-actions"><button type="button" class="ex-btn ex-btn-sm" data-review-suggest="${esc(r.topic.id)}" data-review-method="${esc(r.method.id)}">Estudar</button><button type="button" class="ex-btn ex-btn-sm" data-suggest-snooze="${esc(r.topic.id)}">Adiar</button></div></div>`).join('') || '<div class="ex-empty">As recomendações aparecem quando existirem tópicos no programa.</div>';
+  const attentionHtml = recommendations.map((r)=>`<div class="ex-recommendation"><div class="ex-recommendation-title"><strong>${esc(r.topic.titulo)}</strong><span>${r.priority}/100</span></div><small>${esc(discLabel(r.topic.disciplinaId))} · ${esc(r.topicPath.join(' · ')||'Programa')} · ${esc(suggestionActivity[r.activityType]||r.activityType)} · ${esc(r.method.label)} · ${r.suggestedDurationMin} min · domínio ${Number(r.topic.masteryPct)||0}%${r.blocked?' · pré-requisitos':''}</small><p>${esc(r.reasons.slice(0,2).join(' · ')||'Consolidação recomendada')}</p><p>${esc(r.method.objective)}</p><div class="ex-recommendation-actions"><button type="button" class="ex-btn ex-btn-sm" data-review-suggest="${esc(r.topic.id)}" data-review-method="${esc(r.method.id)}" ${r.blocked?`disabled title="${esc(r.reasons[0]||'Aguarda a consolidação dos pré-requisitos.')}"`:''}>Estudar</button><button type="button" class="ex-btn ex-btn-sm" data-suggest-snooze="${esc(r.topic.id)}">Adiar</button></div></div>`).join('') || '<div class="ex-empty">As recomendações aparecem quando existirem tópicos no programa.</div>';
   const bySubject = state.exams.filter(e=>e.id!=='disc-geral').map(e=>{
     const ts=allTopicsFlat().filter(t=>t.disciplinaId===e.id); const pct=ts.length?Math.round(ts.filter(t=>t.estado!=='nao_iniciado').length/ts.length*100):0;
     return `<div class="ex-subject-progress"><div><span>${esc(e.nome)}</span><strong>Estudado ${pct}% · Domínio ${ts.length?Math.round(ts.reduce((n,t)=>n+(Number(t.masteryPct)||0),0)/ts.length):0}%</strong></div><div class="ex-bar"><div style="width:${pct}%;background:${esc(e.cor||'#8994a8')}"></div></div></div>`;
@@ -1222,7 +1235,7 @@ function renderRevisao(){
   const smart = recommendations.filter(r=>!r.maintenance).slice(0,4);
   const maintenance = recommendations.filter(r=>r.maintenance).slice(0,4);
   const suggestionActivity = { theory: 'Teoria', exercises: 'Exercícios', revision: 'Revisão', national_exam: 'Exame nacional' };
-  const suggestionRow = (r,label) => `<div class="ex-row"><div class="ex-row-main"><strong>${esc(r.topic.titulo)}</strong><div class="ex-row-meta"><span>${esc(discLabel(r.topic.disciplinaId))} · ${esc(r.topicPath.join(' · ')||'Programa')}</span><span>${esc(suggestionActivity[r.activityType]||r.activityType)} · ${esc(r.method.label)} · ${r.suggestedDurationMin} min</span><span>Prioridade ${r.priority}/100</span><span>${esc(r.reasons.slice(0,2).join(' · ')||'Consolidação recomendada')}</span><span>${esc(r.method.objective)}</span></div></div><div class="ex-row-actions"><button type="button" class="ex-btn ex-btn-sm" data-review-suggest="${esc(r.topic.id)}" data-review-method="${esc(r.method.id)}">${label}</button><button type="button" class="ex-btn ex-btn-sm" data-suggest-snooze="${esc(r.topic.id)}">Adiar</button></div></div>`;
+  const suggestionRow = (r,label) => `<div class="ex-row"><div class="ex-row-main"><strong>${esc(r.topic.titulo)}</strong><div class="ex-row-meta"><span>${esc(discLabel(r.topic.disciplinaId))} · ${esc(r.topicPath.join(' · ')||'Programa')}</span><span>${esc(suggestionActivity[r.activityType]||r.activityType)} · ${esc(r.method.label)} · ${r.suggestedDurationMin} min</span><span>Prioridade ${r.priority}/100</span><span>${esc(r.reasons.slice(0,2).join(' · ')||'Consolidação recomendada')}</span><span>${esc(r.method.objective)}</span></div></div><div class="ex-row-actions"><button type="button" class="ex-btn ex-btn-sm" data-review-suggest="${esc(r.topic.id)}" data-review-method="${esc(r.method.id)}" ${r.blocked?`disabled title="${esc(r.reasons[0]||'Aguarda a consolidação dos pré-requisitos.')}"`:''}>${label}</button><button type="button" class="ex-btn ex-btn-sm" data-suggest-snooze="${esc(r.topic.id)}">Adiar</button></div></div>`;
   const suggestionsHtml = `<section class="ex-card"><div class="ex-section-head"><div><span class="ex-eyebrow">MÉTODO + MOTIVO</span><h3>O que estudar a seguir</h3></div><span class="ex-muted-sm">${smart.length} sugestões</span></div><div class="ex-list">${smart.length?smart.map(r=>suggestionRow(r,'Estudar')).join(''):'<div class="ex-empty">Sem sugestões para agora.</div>'}</div></section>`;
   const maintenanceHtml = maintenance.length ? `<section class="ex-card"><div class="ex-section-head"><div><span class="ex-eyebrow">MANUTENÇÃO</span><h3>Tópicos dominados</h3></div><span class="ex-muted-sm">Carga mínima</span></div><div class="ex-list">${maintenance.map(r=>suggestionRow(r,'Rever')).join('')}</div></section>` : '';
   const discOpts = state.exams.map(e=>`<option value="${esc(e.id)}" ${ui.revFilterDisc===e.id?'selected':''}>${esc(e.nome)}</option>`).join('');

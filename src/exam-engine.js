@@ -155,6 +155,9 @@
     const siblings = new Map();
     const mathStageById = new Map();
     const mathStagesByExam = new Map();
+    const mathExamIds = new Set(exams
+      .filter((exam) => /matematica/.test(textoNormalizado(exam.name || exam.nome)))
+      .map((exam) => exam.id));
 
     topics.forEach((topic, index) => {
       if (!isTopic(topic) || !topic.parentId) return;
@@ -163,8 +166,8 @@
     });
 
     function stageFor(topic) {
-      const exam = examById.get(topic.disciplinaId || topic.examId);
-      if (!/matematica/.test(textoNormalizado(exam?.name || exam?.nome))) return null;
+      const examId = topic.disciplinaId || topic.examId;
+      if (!mathExamIds.has(examId)) return null;
       const fases = [
         /geometria|vetor|retas?|conicas?/,
         /funcao|trigonom/,
@@ -202,7 +205,7 @@
       if (pendentes.length) faseAtualPorExame.set(examId, Math.min(...pendentes));
     });
 
-    return { byId, examById, siblings, mathStageById, faseAtualPorExame };
+    return { byId, examById, siblings, mathStageById, mathExamIds, faseAtualPorExame };
   }
 
   function topicoCoberto(topic) {
@@ -235,7 +238,11 @@
     const phase = learning.mathStageById.get(topic.id);
     const currentPhase = learning.faseAtualPorExame.get(examId);
     const waitingForMathSequence = currentPhase !== undefined
-      && (phase === undefined || phase > currentPhase);
+      && phase !== undefined
+      && phase > currentPhase;
+    const unclassifiedMath = currentPhase !== undefined
+      && phase === undefined
+      && learning.mathExamIds.has(examId);
     const urgent = topicUrgente(topic, scored);
     const progressionBlocked = !urgent && (earlierSiblings.length > 0 || waitingForMathSequence);
     const blocked = missingExplicit.length > 0 || progressionBlocked;
@@ -276,13 +283,14 @@
     }
 
     const maintenance = isMasteredTopic(topic);
-    const priority = maintenance
+    const basePriority = maintenance
       ? Math.min(scored.score, 55)
       : blocked
         ? Math.min(scored.score, 45)
         : covered && !urgent
           ? Math.min(scored.score, 30)
         : scored.score;
+    const priority = Math.max(0, basePriority - (unclassifiedMath && !urgent ? 15 : 0));
     if (covered && !urgent && !maintenance) {
       reasons.push('conteúdo já concluído; aguarda revisão ou sinais de dificuldade');
       reasonCodes.push('content_covered');

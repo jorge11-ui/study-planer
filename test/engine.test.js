@@ -378,6 +378,42 @@ test('motor: a progressão de Matemática A segue os temas reais do catálogo', 
   }
 });
 
+test('motor: tópicos matemáticos fora das fases continuam acessíveis sem ultrapassar a fase atual', () => {
+  const topics = topicosCatalogo();
+  const byId = new Map(topics.map((topic) => [topic.id, topic]));
+  const phases = [
+    /geometria|vetor|retas?|conicas?/,
+    /funcao|trigonom/,
+    /limite|continuidad/,
+    /derivad|diferenci|integral|primitiv/,
+    /probabil|combinat|permut|arranj|binomio/,
+    /estatist/,
+    /sucess|progress/,
+  ];
+  const unclassifiedTopic = topics.find((topic) => {
+    if (topic.kind !== 'topic' || topic.examId !== 'disc-mat') return false;
+    const parents = [];
+    let parent = byId.get(topic.parentId);
+    while (parent) {
+      if (parent.kind === 'theme' || parent.kind === 'subtheme') parents.push(parent.title);
+      parent = parent.parentId ? byId.get(parent.parentId) : null;
+    }
+    const path = parents.join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    return !phases.some((phase) => phase.test(path));
+  });
+  assert.ok(unclassifiedTopic, 'o catálogo deve incluir conteúdo fora das sete fases orientadoras');
+
+  const recommendations = engine.recommendTopics(topics, CATALOGO.exams, {}, { today: HOJE, limit: 100 });
+  const unclassified = recommendations.find((item) => item.topic.id === unclassifiedTopic.id);
+  const currentPhase = recommendations.find((item) => (
+    item.topic.examId === 'disc-mat' && !item.blocked && item.reasonCodes.includes('learning_sequence')
+  ));
+  assert.ok(unclassified);
+  assert.equal(unclassified.blocked, false);
+  assert.ok(currentPhase, 'a fase pedagógica atual continua recomendada');
+  assert.ok(currentPhase.priority > unclassified.priority, 'conteúdos classificados da fase atual mantêm precedência');
+});
+
 test('motor: catálogo real preserva progresso e limita recomendações a IDs existentes', () => {
   const topics = topicosCatalogo();
   const byId = new Map(topics.map((topic) => [topic.id, topic]));
@@ -434,6 +470,19 @@ test('motor: plano semanal reserva prática de exame e intercala dificuldades', 
     && Number(topic.difficulty) >= 4
     && Number(dailyTopics[index - 1].difficulty) >= 4
   )), 'evita colocar duas sessões difíceis em sequência quando há alternativas');
+});
+
+test('motor: prática de exame nacional fica identificada no histórico de aprendizagem', () => {
+  const topic = topico();
+  engine.applySession(topic, {
+    exerciseCount: 5,
+    correctCount: 3,
+    confidence: 3,
+    activity: 'national_exam',
+    methodId: 'national_exam_practice',
+  }, HOJE);
+  assert.equal(topic.learningHistory.at(-1).activity, 'national_exam');
+  assert.equal(topic.learningHistory.at(-1).methodId, 'national_exam_practice');
 });
 
 test('motor: conteúdo concluído aguarda revisão em vez de voltar sempre às sugestões', () => {
