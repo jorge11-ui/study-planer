@@ -1338,4 +1338,3 @@ process.once('SIGINT', encerrarSinal);
 process.on('unhandledRejection', (erro) => {
     console.error(`  ! Promessa rejeitada sem tratamento: ${erro && erro.message ? erro.message : erro}`);
 });
-

@@ -760,7 +760,9 @@ window.Pdfs = (() => {
         document.getElementById('pdf-viewer-title').textContent = doc.titulo;
         const link = document.getElementById('pdf-viewer-link');
         link.href = url;
-        link.classList.toggle('hidden', doc.tipo === 'ficheiro');
+        link.title = `Abrir “${doc.titulo}” no navegador`;
+        const baixar = document.getElementById('pdf-viewer-download');
+        if (baixar) baixar.classList.toggle('hidden', doc.tipo === 'link' && !!doc.url);
         frame().src = `${url}#view=FitH`;
         dialogo().showModal();
         focarVisor();
@@ -845,15 +847,24 @@ window.Pdfs = (() => {
         const alvo = !dlg.classList.contains('pdf-viewer-max');
         aplicarMax(alvo);
 
-        if (alvo && dlg.requestFullscreen) dlg.requestFullscreen().catch(() => {});
-        else if (!alvo && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+        // A classe já garante o ecrã inteiro dentro da janela; o fullscreen
+        // nativo (que esconde a barra do browser) é só um extra best-effort.
+        try {
+            if (alvo && dlg.requestFullscreen) {
+                const pedido = dlg.requestFullscreen();
+                if (pedido && pedido.catch) pedido.catch(() => {});
+            } else if (!alvo && document.fullscreenElement) {
+                const saida = document.exitFullscreen();
+                if (saida && saida.catch) saida.catch(() => {});
+            }
+        } catch { /* segue com o modo máximo da classe */ }
     }
 
     async function descarregar(id) {
         const doc = porId(id);
         if (!doc) return;
 
-        if (doc.tipo === 'link') {
+        if (doc.tipo === 'link' && doc.url) {
             window.open(doc.url, '_blank', 'noopener');
             return;
         }
@@ -866,7 +877,9 @@ window.Pdfs = (() => {
 
         const a = document.createElement('a');
         a.href = url;
-        a.download = doc.ficheiro;
+        a.download = doc.tipo === 'ficheiro'
+            ? doc.ficheiro
+            : (porId(doc.alvo)?.ficheiro || `${doc.titulo}.pdf`);
         document.body.append(a);
         a.click();
         a.remove();
@@ -1163,6 +1176,11 @@ window.Pdfs = (() => {
 
             const botaoMax = document.getElementById('pdf-viewer-full');
             if (botaoMax) botaoMax.addEventListener('click', () => alternarMax());
+
+            const botaoDescarregar = document.getElementById('pdf-viewer-download');
+            if (botaoDescarregar) botaoDescarregar.addEventListener('click', () => {
+                if (docAberto) descarregar(docAberto.id);
+            });
 
             const botaoCitacao = document.getElementById('pdf-cite-quote');
             if (botaoCitacao) botaoCitacao.addEventListener('click', () => guardarCitacao('citacao'));

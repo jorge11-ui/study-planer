@@ -848,18 +848,38 @@
     }
 }
 
+/* O <dialog> tem width/height no atributo style, por isso o modo máximo
+   precisa de !important para o vencer. O layout passa a coluna flexível:
+   o cabeçalho e as citações ficam fixos e o iframe ocupa o resto. */
 .pdf-viewer-max {
-    width: 100vw;
-    max-width: 100vw;
-    height: 100vh;
-    max-height: 100vh;
-    margin: 0;
+    inset: 0 !important;
+    width: 100vw !important;
+    min-width: 0 !important;
+    max-width: 100vw !important;
+    height: 100vh !important;
+    max-height: 100vh !important;
+    margin: 0 !important;
     border: 0;
     border-radius: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.pdf-viewer-max > :first-child,
+.pdf-viewer-max > :last-child {
+    flex: 0 0 auto;
 }
 
 .pdf-viewer-max #pdf-viewer-frame {
-    height: calc(100vh - 3.1rem);
+    flex: 1 1 0;
+    height: auto !important;
+    min-height: 0;
+}
+
+.pdf-viewer-max > :last-child {
+    max-height: 40vh;
+    overflow-y: auto;
 }
 
 body > header.sticky {

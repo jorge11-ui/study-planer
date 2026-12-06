@@ -1939,10 +1939,14 @@
             <h3 id="pdf-viewer-title" class="min-w-0 flex-1 truncate text-sm font-semibold">PDF</h3>
             <span class="hidden shrink-0 text-[10px] text-faint sm:inline">F ecrã inteiro · Esc fecha</span>
             <a id="pdf-viewer-link" href="#" target="_blank" rel="noopener"
-                class="btn-soft hidden items-center gap-1.5 sm:inline-flex">
+                class="btn-soft inline-flex shrink-0 items-center gap-1.5" title="Abrir no navegador">
                 <svg class="icon h-3.5 w-3.5"><use href="#i-external"/></svg>
-                <span>Abrir noutro separador</span>
+                <span class="hidden sm:inline">Abrir no navegador</span>
             </a>
+            <button id="pdf-viewer-download" type="button" class="icon-btn" title="Descarregar"
+                aria-label="Descarregar PDF">
+                <svg class="icon h-4 w-4"><use href="#i-download"/></svg>
+            </button>
             <button id="pdf-viewer-full" type="button" class="icon-btn" title="Ecrã inteiro (F)"
                 aria-label="Ecrã inteiro" aria-pressed="false">
                 <svg class="icon h-4 w-4"><use href="#i-expand"/></svg>
@@ -2045,7 +2049,7 @@
             pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
         }
     </script>
-    <script src="src/pdfs.js?v=11"></script>
+    <script src="src/pdfs.js?v=12"></script>
     <script src="src/study-workspace.js?v=11"></script>
     <script src="src/notas.js?v=10"></script>
     <script src="src/caderno.js?v=11"></script>
