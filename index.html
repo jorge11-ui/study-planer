@@ -17,7 +17,7 @@
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 5.5A1.5 1.5 0 0 1 5.5 4H10a2 2 0 0 1 2 2 2 2 0 0 1 2-2h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14a2 2 0 0 0-2 2 2 2 0 0 0-2-2H5.5A1.5 1.5 0 0 1 4 18.5z' fill='%23a24f36'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="app.css?v=8">
     <link rel="stylesheet" href="layout.css?v=13">
-    <link rel="stylesheet" href="design.css?v=20">
+    <link rel="stylesheet" href="design.css?v=21">
     <link rel="stylesheet" href="vendor/katex/katex.min.css">
 </head>
 <body class="min-h-screen bg-canvas font-sans text-fg antialiased">
@@ -426,6 +426,7 @@
                             <div role="toolbar" aria-label="Formatação Markdown" class="dash-toolbar">
                                 <button type="button" data-md="bold" title="Negrito (Ctrl+B)"><svg class="icon"><use href="#i-bold"/></svg></button>
                                 <button type="button" data-md="italic" title="Itálico (Ctrl+I)"><svg class="icon"><use href="#i-italic"/></svg></button>
+                                <button type="button" data-md="math" title="Inserir fórmula LaTeX" aria-label="Inserir fórmula LaTeX">Σx</button>
                                 <button type="button" data-md="list" title="Lista"><svg class="icon"><use href="#i-list"/></svg></button>
                                 <button type="button" data-md="code" title="Código"><svg class="icon"><use href="#i-code"/></svg></button>
                                 <span class="toolbar-sep"></span>
@@ -441,7 +442,7 @@
                                 </button>
                             </div>
 
-                            <textarea id="journal-text" spellcheck="true" placeholder="Escreve os teus apontamentos em Markdown…" class="dash-editor"></textarea>
+                            <textarea id="journal-text" spellcheck="true" placeholder="Notas em Markdown. Fórmulas: \(x^2\) ou \[...\]" class="dash-editor"></textarea>
                             <div id="notes-preview" hidden class="dash-editor overflow-auto"></div>
                             <div id="notes-tags" class="mt-2 hidden flex-wrap gap-1.5"></div>
 
@@ -1356,6 +1357,9 @@
                         <button type="button" data-caderno-tool="crop" class="is-active" title="Recortar" aria-label="Recortar">
                             <svg class="icon"><use href="#i-expand"/></svg><span>Recortar</span>
                         </button>
+                        <button type="button" data-caderno-tool="perspective" title="Marca quatro cantos da página, ou ajusta os detetados" aria-label="Ajustar perspetiva">
+                            <svg class="icon"><use href="#i-rotate"/></svg><span>Perspetiva</span>
+                        </button>
                         <button type="button" data-caderno-tool="draw" title="Desenhar" aria-label="Desenhar">
                             <svg class="icon"><use href="#i-pencil"/></svg><span>Desenhar</span>
                         </button>
@@ -1370,6 +1374,12 @@
                     <main class="caderno-editor-canvas-wrap">
                         <div class="caderno-editor-canvas">
                             <canvas id="caderno-editor-canvas"></canvas>
+                            <svg id="caderno-editor-overlay" class="caderno-editor-overlay" aria-label="Seleção de recorte e perspetiva">
+                                <polygon id="caderno-editor-polygon" hidden></polygon>
+                                <rect id="caderno-editor-crop-rect" hidden></rect>
+                                <g id="caderno-editor-corners"></g>
+                                <g id="caderno-editor-crop-handles"></g>
+                            </svg>
                         </div>
                         <div class="caderno-editor-zoom">
                             <button type="button" id="caderno-editor-zoom-out" class="icon-btn" title="Diminuir zoom" aria-label="Diminuir zoom">
@@ -1384,6 +1394,17 @@
 
                     <aside class="caderno-editor-properties">
                         <section>
+                            <h3>Enquadramento</h3>
+                            <div class="caderno-editor-property-row">
+                                <button type="button" id="caderno-editor-detect" class="btn-soft">Detetar página</button>
+                                <button type="button" id="caderno-editor-apply-crop" class="btn-soft">Aplicar recorte</button>
+                            </div>
+                            <div class="caderno-editor-property-row">
+                                <button type="button" id="caderno-editor-apply-perspective" class="btn-soft">Corrigir perspetiva</button>
+                            </div>
+                            <label>Endireitar <input id="caderno-editor-straighten" type="range" min="-8" max="8" value="0"></label>
+                        </section>
+                        <section>
                             <h3>Orientação</h3>
                             <div class="caderno-editor-property-row">
                                 <button type="button" id="caderno-editor-left" class="btn-soft" title="Rodar 90° à esquerda">Esq.</button>
@@ -1395,6 +1416,7 @@
                             <label>Brilho <input id="caderno-editor-brightness" type="range" min="50" max="150" value="100"></label>
                             <label>Contraste <input id="caderno-editor-contrast" type="range" min="50" max="150" value="100"></label>
                             <label>Saturação <input id="caderno-editor-saturation" type="range" min="0" max="200" value="100"></label>
+                            <label>Nitidez <input id="caderno-editor-sharpness" type="range" min="0" max="100" value="0"></label>
                         </section>
                         <section>
                             <h3>Modo</h3>
@@ -1424,6 +1446,7 @@
                             <option>Hobbies</option>
                         </select>
                         <input id="caderno-editor-date" type="date" aria-label="Data">
+                        <input id="caderno-editor-topic" type="text" placeholder="Tópico opcional">
                         <input id="caderno-editor-observations" type="text" placeholder="Observações">
                     </div>
                     <div class="caderno-editor-footer-actions">
@@ -1441,7 +1464,10 @@
         <dialog id="caderno-viewer"
             class="m-auto w-[min(48rem,94vw)] max-w-none glass-strong rounded-2xl border border-line bg-surface p-0 text-fg shadow-pop backdrop:bg-black/70">
             <div class="flex items-center gap-3 border-b border-line px-4 py-3">
+                <button id="caderno-viewer-prev" type="button" class="icon-btn" title="Fotografia anterior" aria-label="Fotografia anterior">‹</button>
                 <h3 id="caderno-viewer-title" class="min-w-0 flex-1 truncate text-sm font-semibold"></h3>
+                <span id="caderno-viewer-position" class="text-xs text-muted"></span>
+                <button id="caderno-viewer-next" type="button" class="icon-btn" title="Fotografia seguinte" aria-label="Fotografia seguinte">›</button>
                 <a id="caderno-viewer-download" class="btn-soft text-sm" download>
                     <svg class="icon h-3.5 w-3.5"><use href="#i-download"/></svg>
                     <span>Descarregar</span>
@@ -2212,14 +2238,15 @@
     </script>
     <script src="src/pdfs.js?v=11"></script>
     <script src="src/study-workspace.js?v=11"></script>
-    <script src="src/notas.js?v=10"></script>
-    <script src="src/caderno.js?v=14"></script>
+    <script src="vendor/katex/katex.min.js"></script>
+    <script src="src/notas.js?v=12"></script>
+    <script src="src/caderno.js?v=17"></script>
     <script src="src/exam-engine.js?v=4"></script>
     <script>window.__examCatalogReady = fetch('data/static/exams.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).catch(() => null);</script>
     <script src="src/exames.js?v=19"></script>
     <script src="src/weekly-review.js?v=1"></script>
     <script src="src/dashboard.js?v=10"></script>
     <script src="src/revisao.js?v=10"></script>
-    <script src="src/app.js?v=19"></script>
+    <script src="src/app.js?v=20"></script>
 </body>
 </html>

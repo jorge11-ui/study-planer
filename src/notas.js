@@ -201,7 +201,26 @@ window.NotasPro = (() => {
         const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
             '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
         }[c]));
-        const linhas = esc(md).split('\n');
+        const formulas = [];
+        const guardarFormula = (tex, display, original) => {
+            const indice = formulas.length;
+            formulas.push({ tex, display, original });
+            return `\uE000${indice}\uE001`;
+        };
+        const protegido = String(md ?? '').replace(
+            /\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$\$([\s\S]+?)\$\$|\$(?!\$)([^$\n]+?)\$(?!\$)/g,
+            (match, blocoSlash, inlineSlash, blocoDolar, inlineDolar) => {
+                return guardarFormula(
+                    blocoSlash ?? inlineSlash ?? blocoDolar ?? inlineDolar,
+                    blocoSlash !== undefined || blocoDolar !== undefined,
+                    match,
+                );
+            },
+        ).replace(
+            /\\lim(?:_\{(?:[^{}]|\{[^{}]*\})+\}|_[A-Za-z0-9]+)(?:\s*[A-Za-z][A-Za-z0-9]*\([^()\n]*\))?|\\(?:frac|dfrac|tfrac)\s*\{(?:[^{}]|\{[^{}]*\})+\}\s*\{(?:[^{}]|\{[^{}]*\})+\}|\\sqrt(?:\[[^\]]+\])?\s*\{(?:[^{}]|\{[^{}]*\})+\}|\\(?:lim|alpha|beta|gamma|delta|epsilon|theta|lambda|mu|pi|sigma|omega|infty|cdot|times|to|leq|geq|neq|approx)\b/g,
+            (match) => guardarFormula(match, false, match),
+        );
+        const linhas = esc(protegido).split('\n');
         const html = [];
         let lista = [];
 
@@ -234,7 +253,19 @@ window.NotasPro = (() => {
             }
         });
         fecharLista();
-        return html.join('');
+        return html.join('').replace(/\uE000(\d+)\uE001/g, (token, indiceTexto) => {
+            const formula = formulas[Number(indiceTexto)];
+            if (!formula) return token;
+            if (typeof window.katex === 'undefined') return esc(formula.original);
+            try {
+                return window.katex.renderToString(formula.tex, {
+                    throwOnError: false,
+                    displayMode: formula.display,
+                });
+            } catch {
+                return esc(formula.original);
+            }
+        });
     }
 
     function aplicarTemplate(nome) {

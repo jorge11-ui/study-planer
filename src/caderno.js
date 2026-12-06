@@ -12,16 +12,19 @@ window.Caderno = (() => {
     const CHAVE_APAGADOS = 'study-journal-caderno-apagados';
     const APAGADO_MS = 30 * 24 * 60 * 60 * 1000;
     const FICHEIROS_MAX_BYTES = 30 * 1024 * 1024;
-    const LADO_MAX = 1280;
 
     let fotos = [];
     let filtroDisciplina = 'todas';
     let urls = new Map();
     let metadataBootstrapDone = false;
+    let fotosVisiveis = [];
     let filtroPesquisa = '';
     let filtroData = '';
     let vistaCaderno = 'grid';
     let editorState = null;
+    let filaImportacao = [];
+    let editorOpening = false;
+    let fotoVisualizada = '';
 
     /* ── IndexedDB ──────────────────────────────────── */
 
@@ -93,41 +96,6 @@ window.Caderno = (() => {
         if (typeof pushDebounced === 'function') pushDebounced();
     }
 
-    /* ── Compressão (fotos do telemóvel vêm enormes) ─── */
-
-    function comprimir(file) {
-        return new Promise((resolve, reject) => {
-            const url = URL.createObjectURL(file);
-            const img = new Image();
-            img.onload = () => {
-                try {
-                    const escala = Math.min(1, LADO_MAX / Math.max(img.width, img.height));
-                    const w = Math.max(1, Math.round(img.width * escala));
-                    const h = Math.max(1, Math.round(img.height * escala));
-                    const canvas = document.createElement('canvas');
-                    canvas.width = w;
-                    canvas.height = h;
-                    canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-                    resolve(canvas.toDataURL('image/jpeg', 0.82));
-                } catch (e) {
-                    reject(e);
-                } finally {
-                    URL.revokeObjectURL(url);
-                }
-            };
-            img.onerror = () => {
-                URL.revokeObjectURL(url);
-                reject(new Error('imagem'));
-            };
-            img.src = url;
-        });
-    }
-
-    const dataURLParaBlob = async (dataURL) => {
-        const resp = await fetch(dataURL);
-        return resp.blob();
-    };
-
     const blobParaBase64 = (blob) => new Promise((res, rej) => {
         const fr = new FileReader();
         fr.onload = () => res(String(fr.result || '').split(',')[1] || '');
@@ -140,12 +108,13 @@ window.Caderno = (() => {
         try {
             const dados = await blobParaBase64(blob);
             if (!dados) return false;
+            const extensao = blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg';
             const resp = await fetch('/api/ficheiros', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', ...(window.ContaSync?.requestHeaders?.() || {}) },
                 body: JSON.stringify({
                     id: foto.id,
-                    nome: foto.titulo ? `${foto.titulo}.jpg` : 'foto.jpg',
+                    nome: foto.titulo ? `${foto.titulo}.${extensao}` : `foto.${extensao}`,
                     tipo: blob.type || 'image/jpeg',
                     dados,
                 }),
@@ -205,6 +174,9 @@ window.Caderno = (() => {
     }
 
     function guardar() {
+        fotos.sort((a, b) => (
+            a.dia < b.dia ? 1 : a.dia > b.dia ? -1 : a.titulo.localeCompare(b.titulo, 'pt')
+        ));
         try {
             localStorage.setItem(CHAVE, JSON.stringify(fotos));
         } catch { /* segue */ }
@@ -257,6 +229,58 @@ window.Caderno = (() => {
         return url;
     }
 
+    async function criarMiniatura(blob) {
+        const img = await carregarImagemBlob(blob);
+        const escala = Math.min(1, 480 / Math.max(img.naturalWidth, img.naturalHeight));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * escala));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * escala));
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        return canvasParaBlob(canvas, 0.72);
+    }
+
+    async function urlMiniatura(foto) {
+        const thumbId = `${foto.id}_thumb`;
+        if (urls.has(thumbId)) return urls.get(thumbId);
+        let thumb = await lerFoto(thumbId).catch(() => null);
+        if (!thumb) thumb = await buscarRemota({ ...foto, id: thumbId });
+        if (!thumb) {
+            const source = await lerFoto(foto.id).catch(() => null) || await buscarRemota(foto);
+            if (!source) return '';
+            thumb = await criarMiniatura(source);
+            await guardarFoto(thumbId, thumb);
+            enviarFoto({ ...foto, id: thumbId, titulo: `${foto.titulo} (miniatura)` }, thumb).then((ok) => {
+                if (!ok) return;
+                const enviados = lerEnviados();
+                enviados.add(thumbId);
+                guardarEnviados(enviados);
+            }).catch(() => {});
+        }
+        const url = URL.createObjectURL(thumb);
+        urls.set(thumbId, url);
+        return url;
+    }
+
+    async function atualizarMiniatura(foto, source) {
+        const thumbId = `${foto.id}_thumb`;
+        try {
+            const thumb = await criarMiniatura(source);
+            await guardarFoto(thumbId, thumb);
+            const oldUrl = urls.get(thumbId);
+            if (oldUrl?.startsWith('blob:')) URL.revokeObjectURL(oldUrl);
+            urls.set(thumbId, URL.createObjectURL(thumb));
+            const enviado = await enviarFoto({ ...foto, id: thumbId, titulo: `${foto.titulo} (miniatura)` }, thumb);
+            const enviados = lerEnviados();
+            if (enviado) enviados.add(thumbId);
+            else enviados.delete(thumbId);
+            guardarEnviados(enviados);
+            return enviado;
+        } catch {
+            toast('A fotografia foi guardada, mas não foi possível gerar a miniatura.', 'warn');
+            return false;
+        }
+    }
+
     function libertarUrls() {
         for (const url of urls.values()) {
             if (url.startsWith('blob:')) URL.revokeObjectURL(url);
@@ -280,6 +304,43 @@ window.Caderno = (() => {
         });
     }
 
+    function copiarCanvas(source) {
+        const copy = document.createElement('canvas');
+        copy.width = source.width;
+        copy.height = source.height;
+        copy.getContext('2d').drawImage(source, 0, 0);
+        return copy;
+    }
+
+    function cancelarAjustesPendentes() {
+        if (!editorState) return;
+        editorState.adjustmentRevision = (editorState.adjustmentRevision || 0) + 1;
+        editorState.resolveAdjustment?.();
+        editorState.resolveAdjustment = null;
+        editorState.pendingAdjustment = null;
+    }
+
+    function atualizarBaseEditor() {
+        const canvas = document.getElementById('caderno-editor-canvas');
+        if (editorState && canvas) {
+            cancelarAjustesPendentes();
+            editorState.baseCanvas = copiarCanvas(canvas);
+        }
+    }
+
+    function consolidarEdicao() {
+        if (!editorState) return;
+        atualizarBaseEditor();
+        editorState.mode = 'original';
+        ['caderno-editor-brightness', 'caderno-editor-contrast', 'caderno-editor-saturation'].forEach((id) => {
+            document.getElementById(id).value = 100;
+        });
+        document.getElementById('caderno-editor-sharpness').value = 0;
+        document.querySelectorAll('[data-caderno-mode]').forEach((button) => {
+            button.classList.toggle('is-active', button.dataset.cadernoMode === 'original');
+        });
+    }
+
     function snapshotEditorCanvas() {
         if (!editorState) return;
         const canvas = document.getElementById('caderno-editor-canvas');
@@ -299,36 +360,42 @@ window.Caderno = (() => {
             canvas.width = img.naturalWidth;
             canvas.height = img.naturalHeight;
             canvas.getContext('2d').drawImage(img, 0, 0);
+            consolidarEdicao();
         };
         img.src = snapshot;
     }
 
     function editorUndo() {
         if (!editorState || editorState.historyIndex <= 0) return;
+        cancelarAjustesPendentes();
         editorState.historyIndex -= 1;
         restaurarSnapshot(editorState.history[editorState.historyIndex]);
     }
 
     function editorRedo() {
         if (!editorState || editorState.historyIndex >= editorState.history.length - 1) return;
+        cancelarAjustesPendentes();
         editorState.historyIndex += 1;
         restaurarSnapshot(editorState.history[editorState.historyIndex]);
     }
 
     function aplicarAjustes() {
         if (!editorState) return;
+        cancelarAjustesPendentes();
+        const revision = editorState.adjustmentRevision;
         const canvas = document.getElementById('caderno-editor-canvas');
-        if (!canvas || !editorState.originalCanvas) return;
+        if (!canvas || !editorState.baseCanvas) return;
         const ctx = canvas.getContext('2d');
-        const original = editorState.originalCanvas;
-        canvas.width = original.width;
-        canvas.height = original.height;
-        const brilho = document.getElementById('caderno-editor-brightness')?.value || 100;
-        const contraste = document.getElementById('caderno-editor-contrast')?.value || 100;
-        const saturacao = document.getElementById('caderno-editor-saturation')?.value || 100;
+        const base = editorState.baseCanvas;
+        canvas.width = base.width;
+        canvas.height = base.height;
+        const brilho = Number(document.getElementById('caderno-editor-brightness')?.value || 100);
+        const contraste = Number(document.getElementById('caderno-editor-contrast')?.value || 100);
+        const saturacao = Number(document.getElementById('caderno-editor-saturation')?.value || 100);
+        const nitidez = Number(document.getElementById('caderno-editor-sharpness')?.value || 0) / 100 * 0.35;
         const mode = editorState.mode || 'original';
         ctx.filter = `brightness(${brilho}%) contrast(${contraste}%) saturate(${saturacao}%)`;
-        ctx.drawImage(original, 0, 0);
+        ctx.drawImage(base, 0, 0);
         ctx.filter = 'none';
         if (mode === 'document') {
             const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -346,10 +413,332 @@ window.Caderno = (() => {
             }
             ctx.putImageData(image, 0, 0);
         }
+        if (nitidez > 0) {
+            const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const source = image.data;
+            const sharpened = new Uint8ClampedArray(source);
+            const width = canvas.width;
+            const height = canvas.height;
+            editorState.pendingAdjustment = new Promise((resolve) => {
+                editorState.resolveAdjustment = resolve;
+                const processRows = (startY) => {
+                    if (!editorState || editorState.adjustmentRevision !== revision) {
+                        resolve();
+                        return;
+                    }
+                    const endY = Math.min(height - 1, startY + 48);
+                    for (let y = startY; y < endY; y += 1) {
+                        for (let x = 1; x < width - 1; x += 1) {
+                            const i = (y * width + x) * 4;
+                            for (let channel = 0; channel < 3; channel += 1) {
+                                const neighbors = source[i - 4 + channel] + source[i + 4 + channel]
+                                    + source[i - width * 4 + channel] + source[i + width * 4 + channel];
+                                sharpened[i + channel] = source[i + channel] * (1 + 4 * nitidez) - neighbors * nitidez;
+                            }
+                        }
+                    }
+                    if (endY < height - 1) {
+                        requestAnimationFrame(() => processRows(endY));
+                        return;
+                    }
+                    if (editorState?.adjustmentRevision === revision) {
+                        image.data.set(sharpened);
+                        ctx.putImageData(image, 0, 0);
+                    }
+                    editorState.resolveAdjustment = null;
+                    resolve();
+                };
+                requestAnimationFrame(() => processRows(1));
+            });
+        }
+    }
+
+    function atualizarOverlayEditor() {
+        const svg = document.getElementById('caderno-editor-overlay');
+        const canvas = document.getElementById('caderno-editor-canvas');
+        if (!svg || !canvas || !editorState) return;
+        const parent = svg.parentElement;
+        const rect = canvas.getBoundingClientRect();
+        const bounds = parent.getBoundingClientRect();
+        const scaleX = rect.width / canvas.width;
+        const scaleY = rect.height / canvas.height;
+        const point = (p) => ({
+            x: rect.left - bounds.left + p.x * scaleX,
+            y: rect.top - bounds.top + p.y * scaleY,
+        });
+        svg.setAttribute('viewBox', `0 0 ${parent.clientWidth} ${parent.clientHeight}`);
+
+        const cropRect = document.getElementById('caderno-editor-crop-rect');
+        const cropHandles = document.getElementById('caderno-editor-crop-handles');
+        if (editorState.crop) {
+            const a = point({ x: editorState.crop.x, y: editorState.crop.y });
+            const b = point({ x: editorState.crop.x + editorState.crop.width, y: editorState.crop.y + editorState.crop.height });
+            cropRect.hidden = false;
+            cropRect.setAttribute('x', String(a.x));
+            cropRect.setAttribute('y', String(a.y));
+            cropRect.setAttribute('width', String(Math.max(0, b.x - a.x)));
+            cropRect.setAttribute('height', String(Math.max(0, b.y - a.y)));
+            cropHandles.replaceChildren();
+            [
+                ['nw', editorState.crop.x, editorState.crop.y],
+                ['ne', editorState.crop.x + editorState.crop.width, editorState.crop.y],
+                ['se', editorState.crop.x + editorState.crop.width, editorState.crop.y + editorState.crop.height],
+                ['sw', editorState.crop.x, editorState.crop.y + editorState.crop.height],
+            ].forEach(([name, x, y]) => {
+                const p = point({ x, y });
+                const handle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                handle.setAttribute('cx', String(p.x));
+                handle.setAttribute('cy', String(p.y));
+                handle.setAttribute('r', '7');
+                handle.dataset.cropCorner = name;
+                cropHandles.append(handle);
+            });
+        } else {
+            cropRect.hidden = true;
+            cropHandles.replaceChildren();
+        }
+
+        const polygon = document.getElementById('caderno-editor-polygon');
+        const corners = document.getElementById('caderno-editor-corners');
+        if (editorState.perspectivePoints?.length) {
+            const points = editorState.perspectivePoints.map(point);
+            polygon.hidden = points.length !== 4;
+            if (points.length === 4) polygon.setAttribute('points', points.map((p) => `${p.x},${p.y}`).join(' '));
+            corners.replaceChildren();
+            points.forEach((p, index) => {
+                const handle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                handle.setAttribute('cx', String(p.x));
+                handle.setAttribute('cy', String(p.y));
+                handle.setAttribute('r', '8');
+                handle.dataset.perspectiveCorner = String(index);
+                corners.append(handle);
+            });
+        } else {
+            polygon.hidden = true;
+            corners.replaceChildren();
+        }
+    }
+
+    function pontoNoCanvas(event) {
+        const canvas = document.getElementById('caderno-editor-canvas');
+        const rect = canvas.getBoundingClientRect();
+        return {
+            x: Math.max(0, Math.min(canvas.width, (event.clientX - rect.left) * canvas.width / rect.width)),
+            y: Math.max(0, Math.min(canvas.height, (event.clientY - rect.top) * canvas.height / rect.height)),
+        };
+    }
+
+    function definirZoomEditor(zoom) {
+        if (!editorState) return;
+        editorState.zoom = Math.max(0.5, Math.min(2.5, zoom));
+        const canvas = document.getElementById('caderno-editor-canvas');
+        if (canvas) {
+            if (editorState.zoom === 1) {
+                canvas.style.width = '';
+                canvas.style.maxWidth = '';
+                canvas.style.maxHeight = '';
+            } else {
+                const fitWidth = editorState.fitWidth || canvas.getBoundingClientRect().width;
+                canvas.style.width = `${fitWidth * editorState.zoom}px`;
+                canvas.style.maxWidth = 'none';
+                canvas.style.maxHeight = 'none';
+            }
+        }
+        document.getElementById('caderno-editor-zoom-label').textContent = `${Math.round(editorState.zoom * 100)}%`;
+        requestAnimationFrame(() => {
+            if (!editorState) return;
+            if (editorState.zoom === 1) {
+                editorState.fitWidth = canvas.getBoundingClientRect().width;
+            }
+            atualizarOverlayEditor();
+        });
+    }
+
+    function detetarPagina() {
+        const canvas = document.getElementById('caderno-editor-canvas');
+        if (!canvas || !editorState) return;
+        const sample = document.createElement('canvas');
+        const scale = Math.min(1, 320 / Math.max(canvas.width, canvas.height));
+        sample.width = Math.max(1, Math.round(canvas.width * scale));
+        sample.height = Math.max(1, Math.round(canvas.height * scale));
+        const ctx = sample.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(canvas, 0, 0, sample.width, sample.height);
+        const pixels = ctx.getImageData(0, 0, sample.width, sample.height).data;
+        const candidates = [];
+        for (let y = 0; y < sample.height; y += 2) {
+            for (let x = 0; x < sample.width; x += 2) {
+                const i = (y * sample.width + x) * 4;
+                const r = pixels[i];
+                const g = pixels[i + 1];
+                const b = pixels[i + 2];
+                const luminance = r * 0.299 + g * 0.587 + b * 0.114;
+                if (luminance > 178 && Math.max(r, g, b) - Math.min(r, g, b) < 85) {
+                    candidates.push({ x, y, sum: x + y, diff: x - y });
+                }
+            }
+        }
+        if (candidates.length < sample.width * sample.height * 0.015) {
+            toast('Não foi possível detetar a folha. Ajusta os quatro cantos manualmente.', 'warn');
+            editorState.perspectivePoints = [];
+            editorState.crop = null;
+            editorState.tool = 'perspective';
+            document.querySelectorAll('[data-caderno-tool]').forEach((button) => {
+                button.classList.toggle('is-active', button.dataset.cadernoTool === 'perspective');
+            });
+            atualizarOverlayEditor();
+            return;
+        }
+        const quantile = (key, q) => {
+            const sorted = candidates.map((p) => p[key]).sort((a, b) => a - b);
+            return sorted[Math.round((sorted.length - 1) * q)];
+        };
+        const closest = (key, value) => candidates.reduce((best, p) => (
+            Math.abs(p[key] - value) < Math.abs(best[key] - value) ? p : best
+        ), candidates[0]);
+        const minSum = quantile('sum', 0.02);
+        const maxSum = quantile('sum', 0.98);
+        const minDiff = quantile('diff', 0.02);
+        const maxDiff = quantile('diff', 0.98);
+        const rawPoints = [
+            closest('sum', minSum),
+            closest('diff', maxDiff),
+            closest('sum', maxSum),
+            closest('diff', minDiff),
+        ];
+        const factorX = canvas.width / sample.width;
+        const factorY = canvas.height / sample.height;
+        const points = rawPoints.map((p) => ({ x: p.x * factorX, y: p.y * factorY }));
+        const area = Math.abs(points.reduce((sum, p, index) => {
+            const next = points[(index + 1) % points.length];
+            return sum + p.x * next.y - next.x * p.y;
+        }, 0)) / 2;
+        if (area < canvas.width * canvas.height * 0.12 || area > canvas.width * canvas.height * 0.995) {
+            toast('Não foram encontrados limites claros da folha. Ajusta os quatro cantos manualmente.', 'warn');
+            editorState.perspectivePoints = [];
+            editorState.crop = null;
+            editorState.tool = 'perspective';
+            document.querySelectorAll('[data-caderno-tool]').forEach((button) => {
+                button.classList.toggle('is-active', button.dataset.cadernoTool === 'perspective');
+            });
+            atualizarOverlayEditor();
+            return;
+        }
+        editorState.perspectivePoints = points;
+        editorState.crop = null;
+        editorState.tool = 'perspective';
+        document.querySelectorAll('[data-caderno-tool]').forEach((button) => {
+            button.classList.toggle('is-active', button.dataset.cadernoTool === 'perspective');
+        });
+        atualizarOverlayEditor();
+        toast('Limites detetados. Ajusta os cantos se necessário e corrige a perspetiva.', 'success');
+    }
+
+    function matrizAfinidade(origem, destino) {
+        const [p1, p2, p3] = origem;
+        const [q1, q2, q3] = destino;
+        const det = p1.x * (p2.y - p3.y) + p2.x * (p3.y - p1.y) + p3.x * (p1.y - p2.y);
+        if (Math.abs(det) < 0.001) return null;
+        const coef = (v1, v2, v3) => [
+            (v1 * (p2.y - p3.y) + v2 * (p3.y - p1.y) + v3 * (p1.y - p2.y)) / det,
+            (v1 * (p3.x - p2.x) + v2 * (p1.x - p3.x) + v3 * (p2.x - p1.x)) / det,
+            (v1 * (p2.x * p3.y - p3.x * p2.y) + v2 * (p3.x * p1.y - p1.x * p3.y) + v3 * (p1.x * p2.y - p2.x * p1.y)) / det,
+        ];
+        const [a, c, e] = coef(q1.x, q2.x, q3.x);
+        const [b, d, f] = coef(q1.y, q2.y, q3.y);
+        return { a, b, c, d, e, f };
+    }
+
+    function desenharTriangulo(ctx, origem, pontosOrigem, pontosDestino) {
+        const matrix = matrizAfinidade(pontosOrigem, pontosDestino);
+        if (!matrix) throw new Error('perspetiva');
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(pontosDestino[0].x, pontosDestino[0].y);
+        ctx.lineTo(pontosDestino[1].x, pontosDestino[1].y);
+        ctx.lineTo(pontosDestino[2].x, pontosDestino[2].y);
+        ctx.closePath();
+        ctx.clip();
+        ctx.setTransform(matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f);
+        ctx.drawImage(origem, 0, 0);
+        ctx.restore();
+    }
+
+    function corrigirPerspetiva() {
+        const canvas = document.getElementById('caderno-editor-canvas');
+        const points = editorState?.perspectivePoints;
+        if (!canvas || !points || points.length !== 4) {
+            toast('Deteta a folha ou seleciona os quatro cantos antes de corrigir.', 'warn');
+            return;
+        }
+        try {
+            cancelarAjustesPendentes();
+            const [tl, tr, br, bl] = points;
+            const width = Math.max(Math.hypot(tr.x - tl.x, tr.y - tl.y), Math.hypot(br.x - bl.x, br.y - bl.y));
+            const height = Math.max(Math.hypot(bl.x - tl.x, bl.y - tl.y), Math.hypot(br.x - tr.x, br.y - tr.y));
+            const source = copiarCanvas(canvas);
+            const target = document.createElement('canvas');
+            target.width = Math.max(1, Math.round(width));
+            target.height = Math.max(1, Math.round(height));
+            const ctx = target.getContext('2d');
+            const dst = [
+                { x: 0, y: 0 },
+                { x: target.width, y: 0 },
+                { x: target.width, y: target.height },
+                { x: 0, y: target.height },
+            ];
+            desenharTriangulo(ctx, source, [tl, tr, br], [dst[0], dst[1], dst[2]]);
+            desenharTriangulo(ctx, source, [tl, br, bl], [dst[0], dst[2], dst[3]]);
+            canvas.width = target.width;
+            canvas.height = target.height;
+            canvas.getContext('2d').drawImage(target, 0, 0);
+            editorState.perspectivePoints = null;
+            editorState.crop = null;
+            consolidarEdicao();
+            atualizarOverlayEditor();
+            snapshotEditorCanvas();
+        } catch {
+            toast('Não foi possível corrigir a perspetiva desta fotografia.', 'error');
+        }
+    }
+
+    function aplicarRecorte() {
+        const canvas = document.getElementById('caderno-editor-canvas');
+        const crop = editorState?.crop;
+        if (!canvas || !crop || crop.width < 20 || crop.height < 20) {
+            toast('Seleciona uma área maior para recortar.', 'warn');
+            return;
+        }
+        cancelarAjustesPendentes();
+        const cropped = document.createElement('canvas');
+        cropped.width = Math.round(crop.width);
+        cropped.height = Math.round(crop.height);
+        cropped.getContext('2d').drawImage(canvas, crop.x, crop.y, crop.width, crop.height, 0, 0, cropped.width, cropped.height);
+        canvas.width = cropped.width;
+        canvas.height = cropped.height;
+        canvas.getContext('2d').drawImage(cropped, 0, 0);
+        editorState.crop = null;
+        consolidarEdicao();
+        atualizarOverlayEditor();
+        snapshotEditorCanvas();
+    }
+
+    function rodarGraus(source, degrees) {
+        const radians = degrees * Math.PI / 180;
+        const width = Math.ceil(Math.abs(source.width * Math.cos(radians)) + Math.abs(source.height * Math.sin(radians)));
+        const height = Math.ceil(Math.abs(source.width * Math.sin(radians)) + Math.abs(source.height * Math.cos(radians)));
+        const rotated = document.createElement('canvas');
+        rotated.width = width;
+        rotated.height = height;
+        const ctx = rotated.getContext('2d');
+        ctx.translate(width / 2, height / 2);
+        ctx.rotate(radians);
+        ctx.drawImage(source, -source.width / 2, -source.height / 2);
+        return rotated;
     }
 
     function rodarCanvasCanvas(direita) {
         if (!editorState) return;
+        cancelarAjustesPendentes();
         const canvas = document.getElementById('caderno-editor-canvas');
         if (!canvas) return;
         const source = document.createElement('canvas');
@@ -362,90 +751,170 @@ window.Caderno = (() => {
         ctx.translate(direita ? canvas.width : 0, direita ? 0 : canvas.height);
         ctx.rotate(direita ? Math.PI / 2 : -Math.PI / 2);
         ctx.drawImage(source, 0, 0);
-        const adjusted = document.createElement('canvas');
-        adjusted.width = canvas.width;
-        adjusted.height = canvas.height;
-        adjusted.getContext('2d').drawImage(canvas, 0, 0);
+        consolidarEdicao();
+        editorState.crop = null;
+        editorState.perspectivePoints = null;
+        atualizarOverlayEditor();
         snapshotEditorCanvas();
     }
 
     async function abrirEditorBlob(blob, options = {}) {
         const dlg = document.getElementById('caderno-editor');
         const canvas = document.getElementById('caderno-editor-canvas');
-        if (!dlg || !canvas) return;
+        if (!dlg || !canvas) return false;
         try {
             const img = await carregarImagemBlob(blob);
-            const maxSide = 1800;
+            const maxSide = 2400;
             const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
             canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
             canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+            canvas.style.width = '';
+            canvas.style.maxWidth = '';
+            canvas.style.maxHeight = '';
             const ctx = canvas.getContext('2d');
             ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
+            const originalBlob = options.originalBlob || blob;
+            const originalImage = options.originalBlob ? await carregarImagemBlob(options.originalBlob) : img;
             const original = document.createElement('canvas');
-            original.width = canvas.width;
-            original.height = canvas.height;
-            original.getContext('2d').drawImage(canvas, 0, 0);
+            const originalScale = Math.min(1, maxSide / Math.max(originalImage.naturalWidth, originalImage.naturalHeight));
+            original.width = Math.max(1, Math.round(originalImage.naturalWidth * originalScale));
+            original.height = Math.max(1, Math.round(originalImage.naturalHeight * originalScale));
+            original.getContext('2d').drawImage(originalImage, 0, 0, original.width, original.height);
 
             editorState = {
                 existing: options.foto || null,
-                originalBlob: blob,
+                originalBlob,
                 originalCanvas: original,
+                baseCanvas: copiarCanvas(canvas),
+                originalNeedsSave: !options.foto || !!options.originalMissing || !options.foto.originalId,
                 mode: 'original',
                 zoom: 1,
                 history: [canvas.toDataURL('image/jpeg', 0.92)],
                 historyIndex: 0,
                 drawing: false,
                 tool: 'crop',
+                crop: null,
+                perspectivePoints: null,
             };
 
             document.getElementById('caderno-editor-title').value = options.foto?.titulo || '';
             document.getElementById('caderno-editor-disciplina').value = options.foto?.disciplina || options.disciplina || 'Geral';
             document.getElementById('caderno-editor-date').value = options.foto?.dia || options.dia || hojeISO();
+            document.getElementById('caderno-editor-topic').value = options.foto?.topico || '';
             document.getElementById('caderno-editor-observations').value = options.foto?.observacoes || '';
             document.getElementById('caderno-editor-brightness').value = 100;
             document.getElementById('caderno-editor-contrast').value = 100;
             document.getElementById('caderno-editor-saturation').value = 100;
+            document.getElementById('caderno-editor-sharpness').value = 0;
+            document.getElementById('caderno-editor-straighten').value = 0;
             document.getElementById('caderno-editor-zoom-label').textContent = '100%';
+            document.querySelectorAll('[data-caderno-mode]').forEach((button) => {
+                button.classList.toggle('is-active', button.dataset.cadernoMode === 'original');
+            });
+            document.querySelectorAll('[data-caderno-tool]').forEach((button) => {
+                button.classList.toggle('is-active', button.dataset.cadernoTool === 'crop');
+            });
             dlg.showModal();
+            requestAnimationFrame(() => {
+                if (!editorState) return;
+                editorState.fitWidth = canvas.getBoundingClientRect().width;
+                atualizarOverlayEditor();
+            });
+            return true;
         } catch {
             toast('Não foi possível abrir o editor.', 'error');
+            return false;
         }
     }
 
-    async function abrirEditorFicheiro(file) {
-        if (!file) return;
-        const valid = file.type === 'image/jpeg' || file.type === 'image/png' || file.type === 'image/webp';
-        if (!valid) {
-            toast('Formato não suportado. Usa JPEG, PNG ou WebP.', 'warn');
+    async function abrirProximoImport() {
+        if (editorState || editorOpening || !filaImportacao.length) return;
+        editorOpening = true;
+        const proximo = filaImportacao.shift();
+        let abriu = false;
+        try {
+            abriu = await abrirEditorBlob(proximo.blob, proximo.options);
+        } finally {
+            editorOpening = false;
+        }
+        if (!abriu) abrirProximoImport();
+    }
+
+    async function abrirFotoParaEditar(foto) {
+        let blob = await lerFoto(foto.id).catch(() => null);
+        if (!blob) blob = await buscarRemota(foto);
+        if (!blob) {
+            toast('Não foi possível carregar esta fotografia.', 'error');
             return;
         }
-        await abrirEditorBlob(file, {
-            dia: document.getElementById('caderno-dia')?.value || hojeISO(),
-            disciplina: document.getElementById('caderno-disciplina')?.value || 'Geral',
+        let originalBlob = null;
+        if (foto.originalId) {
+            originalBlob = await lerFoto(foto.originalId).catch(() => null);
+            if (!originalBlob) originalBlob = await buscarRemota({ ...foto, id: foto.originalId });
+            if (!originalBlob) toast('Original indisponível; ao guardar, a versão atual será preservada como referência.', 'warn');
+        }
+        await abrirEditorBlob(blob, {
+            foto,
+            originalBlob: originalBlob || blob,
+            originalMissing: !!foto.originalId && !originalBlob,
         });
+    }
+
+    function enfileirarImportacoes(files) {
+        const disciplinaSelecionada = document.getElementById('caderno-disciplina')?.value || 'Geral';
+        const options = {
+            dia: document.getElementById('caderno-dia')?.value || hojeISO(),
+            disciplina: disciplinaSelecionada === 'todas' ? 'Geral' : disciplinaSelecionada,
+        };
+        const validos = [...files].filter((file) => (
+            ['image/jpeg', 'image/png', 'image/webp'].includes(file.type)
+            || /\.(jpe?g|png|webp)$/i.test(file.name || '')
+        ));
+        if (!validos.length) {
+            toast('Escolhe imagens JPEG, PNG ou WebP.', 'warn');
+            return;
+        }
+        if (validos.length !== files.length) toast('Alguns ficheiros foram ignorados. Usa JPEG, PNG ou WebP.', 'warn');
+        filaImportacao.push(...validos.map((blob) => ({ blob, options })));
+        abrirProximoImport();
     }
 
     async function guardarEditor() {
         if (!editorState) return;
+        const state = editorState;
         const canvas = document.getElementById('caderno-editor-canvas');
         const saveButton = document.getElementById('caderno-editor-save');
         if (!canvas || !saveButton) return;
         saveButton.disabled = true;
         try {
+            await state.pendingAdjustment;
+            if (editorState !== state) return;
             const blob = await canvasParaBlob(canvas, 0.92);
             if (!blob || !blob.size) throw new Error('blob');
             const titulo = document.getElementById('caderno-editor-title')?.value.trim();
             const disciplina = document.getElementById('caderno-editor-disciplina')?.value || 'Geral';
             const dia = document.getElementById('caderno-editor-date')?.value || hojeISO();
+            const topico = document.getElementById('caderno-editor-topic')?.value.trim() || '';
             const observacoes = document.getElementById('caderno-editor-observations')?.value.trim() || '';
 
             if (editorState.existing) {
                 const foto = editorState.existing;
-                if (!foto.originalId) {
-                    foto.originalId = `${foto.id}_original`;
-                    await guardarFoto(foto.originalId, editorState.originalBlob).catch(() => {});
-                    await enviarFoto({ ...foto, id: foto.originalId, titulo: `${foto.titulo} (original)` }, editorState.originalBlob).catch(() => {});
+                let originalEnviado = true;
+                if (!foto.originalId || editorState.originalNeedsSave) {
+                    foto.originalId = foto.originalId || `${foto.id}_original`;
+                    await guardarFoto(foto.originalId, editorState.originalBlob);
+                    originalEnviado = await enviarFoto({ ...foto, id: foto.originalId, titulo: `${foto.titulo} (original)` }, editorState.originalBlob);
+                    if (originalEnviado) {
+                        const enviados = lerEnviados();
+                        enviados.add(foto.originalId);
+                        guardarEnviados(enviados);
+                    } else {
+                        const enviados = lerEnviados();
+                        enviados.delete(foto.originalId);
+                        guardarEnviados(enviados);
+                    }
+                    editorState.originalNeedsSave = false;
                 }
                 await guardarFoto(foto.id, blob);
                 foto.titulo = titulo || foto.titulo;
@@ -453,20 +922,36 @@ window.Caderno = (() => {
                 foto.dia = dia;
                 foto.data = dia;
                 foto.observacoes = observacoes;
+                foto.topico = topico;
                 foto.tamanho = blob.size;
-                foto.originalId = foto.originalId || '';
                 const oldUrl = urls.get(foto.id);
                 if (oldUrl && oldUrl.startsWith('blob:')) URL.revokeObjectURL(oldUrl);
                 urls.delete(foto.id);
                 const enviados = lerEnviados();
                 enviados.delete(foto.id);
                 guardarEnviados(enviados);
-                await enviarFoto(foto, blob);
+                const enviado = await enviarFoto(foto, blob);
+                if (enviado) {
+                    const atuais = lerEnviados();
+                    atuais.add(foto.id);
+                    guardarEnviados(atuais);
+                }
+                await atualizarMiniatura(foto, blob);
                 guardar();
                 toast('Fotografia atualizada.', 'success');
+                if (!enviado || !originalEnviado) {
+                    toast('A fotografia foi atualizada localmente; a sincronização será repetida quando possível.', 'warn');
+                }
             } else {
                 const id = novoId();
-                await guardarFoto(id, blob);
+                const originalId = `${id}_original`;
+                await guardarFoto(originalId, editorState.originalBlob);
+                try {
+                    await guardarFoto(id, blob);
+                } catch (error) {
+                    await apagarFoto(originalId).catch(() => {});
+                    throw error;
+                }
                 const jaNoDia = fotos.filter((f) => f.dia === dia).length;
                 const entrada = {
                     id,
@@ -476,19 +961,30 @@ window.Caderno = (() => {
                     data: dia,
                     tamanho: blob.size,
                     observacoes,
-                    topico: '',
-                    originalId: '',
+                    topico,
+                    originalId,
                     transcricao: '',
                     transcritoEm: 0,
                     transcritoPor: '',
                 };
+                const miniaturaEnviada = await atualizarMiniatura(entrada, blob);
+                const [fotoEnviada, originalEnviado] = await Promise.all([
+                    enviarFoto(entrada, blob),
+                    enviarFoto({ ...entrada, id: originalId, titulo: `${entrada.titulo} (original)` }, editorState.originalBlob),
+                ]);
+                const enviados = lerEnviados();
+                if (fotoEnviada) enviados.add(id);
+                if (originalEnviado) enviados.add(originalId);
+                if (miniaturaEnviada) enviados.add(`${id}_thumb`);
+                guardarEnviados(enviados);
                 fotos.push(entrada);
-                enviarFoto(entrada, blob).catch(() => {});
                 guardar();
                 toast('Fotografia guardada no caderno.', 'success');
+                if (!fotoEnviada || !originalEnviado || !miniaturaEnviada) {
+                    toast('A fotografia ficou guardada neste aparelho; a sincronização será repetida quando possível.', 'warn');
+                }
             }
             document.getElementById('caderno-editor')?.close();
-            editorState = null;
         } catch {
             toast('Não foi possível guardar a fotografia.', 'error');
         } finally {
@@ -556,6 +1052,12 @@ window.Caderno = (() => {
             cat.textContent = foto.disciplina;
             meta.append(cat);
         }
+        if (foto.topico) {
+            const topic = document.createElement('span');
+            topic.textContent = `· ${foto.topico}`;
+            topic.title = foto.topico;
+            meta.append(topic);
+        }
         corpo.append(meta);
 
         const accoes = document.createElement('div');
@@ -622,7 +1124,7 @@ window.Caderno = (() => {
         for (const el of imgs) {
             const foto = porId(el.dataset.fotoId);
             if (!foto) continue;
-            const url = await urlDe(foto);
+            const url = await urlMiniatura(foto);
             if (!url || !el.isConnected) continue;
             el.src = url;
         }
@@ -676,10 +1178,11 @@ window.Caderno = (() => {
         if (!grelha) return;
         const filtradas = fotos.filter((f) => {
             if (filtroDisciplina !== 'todas' && normalizar(f.disciplina) !== filtroDisciplina) return false;
-            if (filtroPesquisa && !normalizar(`${f.titulo} ${f.disciplina} ${f.observacoes || ''}`).includes(normalizar(filtroPesquisa))) return false;
+            if (filtroPesquisa && !normalizar(`${f.titulo} ${f.disciplina} ${f.topico || ''} ${f.observacoes || ''}`).includes(normalizar(filtroPesquisa))) return false;
             if (filtroData && f.dia !== filtroData) return false;
             return true;
         });
+        fotosVisiveis = filtradas;
         grelha.classList.toggle('caderno-grid-list', vistaCaderno === 'list');
         grelha.replaceChildren(...filtradas.map(montarCard));
         hidratarMiniaturas(grelha).catch(() => {});
@@ -750,13 +1253,33 @@ window.Caderno = (() => {
             return;
         }
         document.getElementById('caderno-viewer-title').textContent = foto.titulo;
+        fotoVisualizada = id;
         const img = document.getElementById('caderno-viewer-img');
         img.src = url;
         img.alt = foto.titulo;
         const dl = document.getElementById('caderno-viewer-download');
         dl.href = url;
         dl.download = `${foto.titulo}.jpg`;
-        dialogo().showModal();
+        atualizarNavegacaoVisualizador();
+        if (!dialogo().open) dialogo().showModal();
+    }
+
+    function atualizarNavegacaoVisualizador() {
+        const lista = fotosVisiveis.length ? fotosVisiveis : fotos;
+        const index = lista.findIndex((foto) => foto.id === fotoVisualizada);
+        const position = document.getElementById('caderno-viewer-position');
+        const prev = document.getElementById('caderno-viewer-prev');
+        const next = document.getElementById('caderno-viewer-next');
+        if (position) position.textContent = index >= 0 ? `${index + 1} / ${lista.length}` : '';
+        if (prev) prev.disabled = index <= 0;
+        if (next) next.disabled = index < 0 || index >= lista.length - 1;
+    }
+
+    function navegarVisualizador(delta) {
+        const lista = fotosVisiveis.length ? fotosVisiveis : fotos;
+        const index = lista.findIndex((foto) => foto.id === fotoVisualizada);
+        const next = lista[index + delta];
+        if (next) abrir(next.id);
     }
 
     function fechar() {
@@ -765,6 +1288,7 @@ window.Caderno = (() => {
         if (dlg.open) dlg.close();
         const img = document.getElementById('caderno-viewer-img');
         if (img) img.removeAttribute('src');
+        fotoVisualizada = '';
     }
 
     async function descarregar(id) {
@@ -852,6 +1376,7 @@ window.Caderno = (() => {
             const enviados = lerEnviados();
             if (enviados.delete(id)) guardarEnviados(enviados);
 
+            await atualizarMiniatura(foto, rodado);
             guardar();
             toast('Imagem rodada.', 'success');
 
@@ -875,14 +1400,15 @@ window.Caderno = (() => {
         const foto = porId(id);
         if (!foto) return;
         if (!confirm(`Remover “${foto.titulo}” do caderno?`)) return;
-        const url = urls.get(id);
-        if (url && url.startsWith('blob:')) URL.revokeObjectURL(url);
-        urls.delete(id);
-        try {
-            await apagarFoto(id);
-        } catch { /* segue */ }
-        await apagarRemota(id);
-        registarApagados([id]);
+        const idsApagar = [id, `${id}_thumb`, foto.originalId].filter(Boolean);
+        for (const idApagar of idsApagar) {
+            const url = urls.get(idApagar);
+            if (url?.startsWith('blob:')) URL.revokeObjectURL(url);
+            urls.delete(idApagar);
+            try { await apagarFoto(idApagar); } catch { /* segue */ }
+            await apagarRemota(idApagar);
+        }
+        registarApagados(idsApagar);
         fotos = fotos.filter((f) => f.id !== id);
         guardar();
         toast(`“${foto.titulo}” removida.`, 'success');
@@ -896,58 +1422,6 @@ window.Caderno = (() => {
     };
 
     const novoId = () => `c_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-
-    async function adicionarFicheiros(files) {
-        const diaEl = document.getElementById('caderno-dia');
-        const discEl = document.getElementById('caderno-disciplina');
-        const dia = diaEl && /^\d{4}-\d{2}-\d{2}$/.test(diaEl.value) ? diaEl.value : hojeISO();
-        const disciplina = discEl ? discEl.value : 'Geral';
-        const validos = [...files].filter((f) => (f.type && f.type.startsWith('image/')) || /\.(png|jpe?g|gif|webp|bmp)$/i.test(f.name || ''));
-        if (!validos.length) {
-            toast('Escolhe pelo menos uma imagem.', 'warn');
-            return;
-        }
-        let n = 0;
-        for (const file of validos) {
-            try {
-                const dataURL = await comprimir(file);
-                const blob = await dataURLParaBlob(dataURL);
-                if (!blob || !blob.size) continue;
-                const id = novoId();
-                try {
-                    await guardarFoto(id, blob);
-                } catch {
-                    toast('Não foi possível guardar a foto no browser.', 'error');
-                    continue;
-                }
-                const jaNoDia = fotos.filter((f) => f.dia === dia).length;
-                const entrada = {
-                    id,
-                    titulo: `Foto ${dia} (${jaNoDia + 1})`,
-                    dia,
-                    disciplina,
-                    data: hojeISO(),
-                    tamanho: blob.size,
-                    transcricao: '',
-                    transcritoEm: 0,
-                    transcritoPor: '',
-                };
-                enviarFoto(entrada, blob).then((ok) => {
-                    if (!ok) return;
-                    const enviados = lerEnviados();
-                    enviados.add(id);
-                    guardarEnviados(enviados);
-                }).catch(() => {});
-                fotos.push(entrada);
-                n += 1;
-            } catch {
-                toast(`Não foi possível ler “${file.name || 'imagem'}” (HEIC de iPhone pode falhar: passa a JPEG).`, 'error');
-            }
-        }
-        fotos.sort((a, b) => (a.dia < b.dia ? 1 : a.dia > b.dia ? -1 : a.titulo.localeCompare(b.titulo, 'pt')));
-        guardar();
-        if (n > 0) toast(n === 1 ? 'Foto adicionada ao caderno.' : `${n} fotos adicionadas ao caderno.`, 'success');
-    }
 
     /* ── Eventos ────────────────────────────────────── */
 
@@ -978,22 +1452,7 @@ window.Caderno = (() => {
             });
             const processarImagens = (input) => {
                 if (!input.files || !input.files.length) return;
-                const files = [...input.files];
-                if (files.length === 1) abrirEditorFicheiro(files[0]).catch(() => {});
-                else {
-                    let index = 0;
-                    const importarSequencia = async () => {
-                        if (index >= files.length) return;
-                        await abrirEditorBlob(files[index], {
-                            dia: diaEl?.value || hojeISO(),
-                            disciplina: document.getElementById('caderno-disciplina')?.value === 'todas'
-                                ? 'Geral'
-                                : document.getElementById('caderno-disciplina')?.value || 'Geral',
-                        });
-                        index += 1;
-                    };
-                    importarSequencia();
-                }
+                enfileirarImportacoes([...input.files]);
                 input.value = '';
             };
             cameraEl.addEventListener('change', () => processarImagens(cameraEl));
@@ -1017,10 +1476,7 @@ window.Caderno = (() => {
                 else if (editarBotao) {
                     const foto = porId(editarBotao.dataset.cadernoEdit);
                     if (!foto) return;
-                    let blob = await lerFoto(foto.id).catch(() => null);
-                    if (!blob) blob = await buscarRemota(foto);
-                    if (blob) await abrirEditorBlob(blob, { foto });
-                    else toast('Não foi possível carregar esta fotografia.', 'error');
+                    await abrirFotoParaEditar(foto);
                 }
                 else if (removerBotao) apagar(removerBotao.dataset.cadernoRemove);
                 else if (rodarBotao) rodar(rodarBotao.dataset.cadernoRodar, rodarBotao);
@@ -1036,16 +1492,15 @@ window.Caderno = (() => {
             grelha.addEventListener('drop', (evento) => {
                 evento.preventDefault();
                 grelha.classList.remove('is-dragover');
-                const files = [...(evento.dataTransfer?.files || [])].filter((file) => /^image\/(jpeg|png|webp)$/i.test(file.type));
-                if (!files.length) { toast('Arrasta JPEG, PNG ou WebP.', 'warn'); return; }
-                if (files.length === 1) abrirEditorFicheiro(files[0]).catch(() => {});
-                else files.forEach((file) => abrirEditorFicheiro(file).catch(() => {}));
+                enfileirarImportacoes([...(evento.dataTransfer?.files || [])]);
             });
         }
 
         const visor = dialogo();
         if (visor && !visor.dataset.cadernoBound) {
             visor.dataset.cadernoBound = 'true';
+            document.getElementById('caderno-viewer-prev')?.addEventListener('click', () => navegarVisualizador(-1));
+            document.getElementById('caderno-viewer-next')?.addEventListener('click', () => navegarVisualizador(1));
             visor.addEventListener('click', (evento) => {
                 if (evento.target.closest('#caderno-viewer-close') || evento.target === visor) fechar();
             });
@@ -1054,67 +1509,133 @@ window.Caderno = (() => {
         const editorDlg = document.getElementById('caderno-editor');
         if (editorDlg && !editorDlg.dataset.cadernoBound) {
             editorDlg.dataset.cadernoBound = '1';
-            document.getElementById('caderno-editor-close')?.addEventListener('click', () => { editorState = null; editorDlg.close(); });
-            document.getElementById('caderno-editor-cancel')?.addEventListener('click', () => { editorState = null; editorDlg.close(); });
+            const fecharEditor = () => { if (editorDlg.open) editorDlg.close(); };
+            document.getElementById('caderno-editor-close')?.addEventListener('click', fecharEditor);
+            document.getElementById('caderno-editor-cancel')?.addEventListener('click', fecharEditor);
+            editorDlg.addEventListener('close', () => {
+                editorState = null;
+                abrirProximoImport();
+            });
             document.getElementById('caderno-editor-save')?.addEventListener('click', guardarEditor);
+            document.getElementById('caderno-editor-detect')?.addEventListener('click', detetarPagina);
+            document.getElementById('caderno-editor-apply-crop')?.addEventListener('click', aplicarRecorte);
+            document.getElementById('caderno-editor-apply-perspective')?.addEventListener('click', corrigirPerspetiva);
             document.getElementById('caderno-editor-left')?.addEventListener('click', () => rodarCanvasCanvas(false));
             document.getElementById('caderno-editor-right')?.addEventListener('click', () => rodarCanvasCanvas(true));
             document.getElementById('caderno-editor-undo')?.addEventListener('click', editorUndo);
             document.getElementById('caderno-editor-redo')?.addEventListener('click', editorRedo);
             document.getElementById('caderno-editor-zoom-in')?.addEventListener('click', () => {
                 if (!editorState) return;
-                editorState.zoom = Math.min(2.5, (editorState.zoom || 1) + 0.25);
-                const canvas = document.getElementById('caderno-editor-canvas');
-                if (canvas) canvas.style.width = `${editorState.zoom * 100}%`;
-                document.getElementById('caderno-editor-zoom-label').textContent = `${Math.round(editorState.zoom * 100)}%`;
+                definirZoomEditor((editorState.zoom || 1) + 0.25);
             });
             document.getElementById('caderno-editor-zoom-out')?.addEventListener('click', () => {
                 if (!editorState) return;
-                editorState.zoom = Math.max(0.5, (editorState.zoom || 1) - 0.25);
-                const canvas = document.getElementById('caderno-editor-canvas');
-                if (canvas) canvas.style.width = `${editorState.zoom * 100}%`;
-                document.getElementById('caderno-editor-zoom-label').textContent = `${Math.round(editorState.zoom * 100)}%`;
+                definirZoomEditor((editorState.zoom || 1) - 0.25);
             });
             document.getElementById('caderno-editor-reset')?.addEventListener('click', () => {
                 if (!editorState) return;
+                cancelarAjustesPendentes();
                 const canvas = document.getElementById('caderno-editor-canvas');
                 canvas.width = editorState.originalCanvas.width;
                 canvas.height = editorState.originalCanvas.height;
                 canvas.getContext('2d').drawImage(editorState.originalCanvas, 0, 0);
-                document.getElementById('caderno-editor-brightness').value = 100;
-                document.getElementById('caderno-editor-contrast').value = 100;
-                document.getElementById('caderno-editor-saturation').value = 100;
+                definirZoomEditor(1);
+                editorState.baseCanvas = copiarCanvas(canvas);
+                editorState.mode = 'original';
+                editorState.crop = null;
+                editorState.perspectivePoints = null;
+                ['caderno-editor-brightness', 'caderno-editor-contrast', 'caderno-editor-saturation'].forEach((id) => {
+                    document.getElementById(id).value = 100;
+                });
+                document.getElementById('caderno-editor-sharpness').value = 0;
+                document.getElementById('caderno-editor-straighten').value = 0;
+                document.querySelectorAll('[data-caderno-mode]').forEach((button) => {
+                    button.classList.toggle('is-active', button.dataset.cadernoMode === 'original');
+                });
+                atualizarOverlayEditor();
                 snapshotEditorCanvas();
             });
             ['caderno-editor-brightness', 'caderno-editor-contrast', 'caderno-editor-saturation'].forEach((id) => {
-                document.getElementById(id)?.addEventListener('change', () => { aplicarAjustes(); snapshotEditorCanvas(); });
+                const input = document.getElementById(id);
+                input?.addEventListener('input', aplicarAjustes);
+                input?.addEventListener('change', async () => {
+                    await editorState?.pendingAdjustment;
+                    snapshotEditorCanvas();
+                });
             });
-            document.querySelectorAll('[data-caderno-mode]').forEach((button) => button.addEventListener('click', () => {
+            const sharpness = document.getElementById('caderno-editor-sharpness');
+            sharpness?.addEventListener('input', aplicarAjustes);
+            sharpness?.addEventListener('change', async () => {
+                await editorState?.pendingAdjustment;
+                snapshotEditorCanvas();
+            });
+            const straighten = document.getElementById('caderno-editor-straighten');
+            straighten?.addEventListener('input', () => {
+                if (!editorState) return;
+                if (!editorState.straightenSource) {
+                    cancelarAjustesPendentes();
+                    editorState.straightenSource = copiarCanvas(document.getElementById('caderno-editor-canvas'));
+                }
+                const rotated = rodarGraus(editorState.straightenSource, Number(straighten.value));
+                const canvas = document.getElementById('caderno-editor-canvas');
+                canvas.width = rotated.width;
+                canvas.height = rotated.height;
+                canvas.getContext('2d').drawImage(rotated, 0, 0);
+                requestAnimationFrame(atualizarOverlayEditor);
+            });
+            straighten?.addEventListener('change', () => {
+                if (!editorState) return;
+                consolidarEdicao();
+                editorState.straightenSource = null;
+                snapshotEditorCanvas();
+                straighten.value = 0;
+            });
+            document.querySelectorAll('[data-caderno-mode]').forEach((button) => button.addEventListener('click', async () => {
                 if (!editorState) return;
                 editorState.mode = button.dataset.cadernoMode;
                 document.querySelectorAll('[data-caderno-mode]').forEach((b) => b.classList.toggle('is-active', b === button));
                 aplicarAjustes();
+                await editorState?.pendingAdjustment;
                 snapshotEditorCanvas();
             }));
             document.querySelectorAll('[data-caderno-tool]').forEach((button) => button.addEventListener('click', () => {
                 if (!editorState) return;
                 editorState.tool = button.dataset.cadernoTool;
+                if (editorState.tool === 'crop') editorState.perspectivePoints = null;
+                if (editorState.tool === 'perspective') editorState.crop = null;
                 document.querySelectorAll('[data-caderno-tool]').forEach((b) => b.classList.toggle('is-active', b === button));
+                atualizarOverlayEditor();
             }));
             const canvas = document.getElementById('caderno-editor-canvas');
+            const overlay = document.getElementById('caderno-editor-overlay');
             let drawing = false;
             let cropStart = null;
+            window.addEventListener('resize', () => requestAnimationFrame(() => {
+                if (!editorState) return;
+                if (editorState.zoom === 1) editorState.fitWidth = canvas.getBoundingClientRect().width;
+                atualizarOverlayEditor();
+            }), { passive: true });
             canvas?.addEventListener('pointerdown', (event) => {
                 if (!editorState) return;
-                const rect = canvas.getBoundingClientRect();
-                const x = (event.clientX - rect.left) * (canvas.width / rect.width);
-                const y = (event.clientY - rect.top) * (canvas.height / rect.height);
+                cancelarAjustesPendentes();
+                const { x, y } = pontoNoCanvas(event);
                 if (['draw', 'highlight'].includes(editorState.tool)) {
                     drawing = true;
                     canvas.setPointerCapture?.(event.pointerId);
+                    editorState.lastStrokePoint = { x, y };
                 } else if (editorState.tool === 'crop') {
                     cropStart = { x, y };
+                    editorState.crop = { x, y, width: 0, height: 0 };
                     canvas.setPointerCapture?.(event.pointerId);
+                } else if (editorState.tool === 'perspective') {
+                    if (!editorState.perspectivePoints || editorState.perspectivePoints.length === 4) {
+                        editorState.perspectivePoints = [];
+                    }
+                    editorState.perspectivePoints.push({ x, y });
+                    atualizarOverlayEditor();
+                    if (editorState.perspectivePoints.length === 4) {
+                        toast('Quatro cantos selecionados. Corrige a perspetiva.', 'info');
+                    }
                 } else if (editorState.tool === 'text') {
                     const note = window.prompt('Texto da nota');
                     if (note) {
@@ -1122,45 +1643,95 @@ window.Caderno = (() => {
                         ctx.fillStyle = '#8585f5';
                         ctx.font = `${Math.max(18, Math.round(canvas.width / 38))}px Inter, sans-serif`;
                         ctx.fillText(note.slice(0, 80), x, y);
+                        consolidarEdicao();
                         snapshotEditorCanvas();
                     }
                 }
             });
             canvas?.addEventListener('pointermove', (event) => {
-                if (!drawing || !editorState) return;
-                const rect = canvas.getBoundingCanvasRect?.() || canvas.getBoundingClientRect();
-                const x = (event.clientX - rect.left) * (canvas.width / rect.width);
-                const y = (event.clientY - rect.top) * (canvas.height / rect.height);
+                if (!editorState) return;
+                const { x, y } = pontoNoCanvas(event);
+                if (cropStart && editorState.tool === 'crop') {
+                    editorState.crop = {
+                        x: Math.min(cropStart.x, x),
+                        y: Math.min(cropStart.y, y),
+                        width: Math.abs(x - cropStart.x),
+                        height: Math.abs(y - cropStart.y),
+                    };
+                    atualizarOverlayEditor();
+                    return;
+                }
+                if (!drawing) return;
                 const ctx = canvas.getContext('2d');
-                ctx.fillStyle = editorState.tool === 'highlight' ? 'rgba(255, 220, 90, 0.28)' : '#8585f5';
+                const last = editorState.lastStrokePoint || { x, y };
                 ctx.beginPath();
-                ctx.arc(x, y, editorState.tool === 'highlight' ? 8 : 3, 0, Math.PI * 2);
-                ctx.fill();
+                ctx.moveTo(last.x, last.y);
+                ctx.lineTo(x, y);
+                ctx.lineCap = 'round';
+                ctx.lineJoin = 'round';
+                ctx.lineWidth = editorState.tool === 'highlight'
+                    ? Math.max(16, canvas.width / 45)
+                    : Math.max(3, canvas.width / 500);
+                ctx.strokeStyle = editorState.tool === 'highlight' ? 'rgba(255, 220, 90, 0.34)' : '#8585f5';
+                ctx.stroke();
+                editorState.lastStrokePoint = { x, y };
             });
             canvas?.addEventListener('pointerup', (event) => {
-                if (drawing) snapshotEditorCanvas();
-                drawing = false;
-                if (cropStart && editorState?.tool === 'crop') {
-                    const rect = canvas.getBoundingClientRect();
-                    const endX = (event.clientX - rect.left) * (canvas.width / rect.width);
-                    const endY = (event.clientY - rect.top) * (canvas.height / rect.height);
-                    const x = Math.max(0, Math.min(cropStart.x, endX));
-                    const y = Math.max(0, Math.min(cropStart.y, endY));
-                    const width = Math.abs(endX - cropStart.x);
-                    const height = Math.abs(endY - cropStart.y);
-                    if (width > 20 && height > 20) {
-                        const cropped = document.createElement('canvas');
-                        cropped.width = Math.round(width);
-                        cropped.height = Math.round(height);
-                        cropped.getContext('2d').drawImage(canvas, x, y, width, height, 0, 0, cropped.width, cropped.height);
-                        canvas.width = cropped.width;
-                        canvas.height = cropped.height;
-                        canvas.getContext('2d').drawImage(cropped, 0, 0);
-                        snapshotEditorCanvas();
-                    }
-                    cropStart = null;
+                if (drawing) {
+                    consolidarEdicao();
+                    snapshotEditorCanvas();
                 }
+                drawing = false;
+                cropStart = null;
+                if (editorState?.crop && (editorState.crop.width < 20 || editorState.crop.height < 20)) editorState.crop = null;
+                if (editorState) editorState.lastStrokePoint = null;
+                atualizarOverlayEditor();
             });
+            canvas?.addEventListener('pointercancel', () => {
+                drawing = false;
+                cropStart = null;
+                if (editorState) editorState.lastStrokePoint = null;
+            });
+            overlay?.addEventListener('pointerdown', (event) => {
+                if (!editorState) return;
+                const target = event.target.closest('[data-perspective-corner], [data-crop-corner]');
+                if (!target) return;
+                event.preventDefault();
+                const perspectiveIndex = target.dataset.perspectiveCorner;
+                const cropCorner = target.dataset.cropCorner;
+                editorState.draggingOverlay = perspectiveIndex !== undefined
+                    ? { kind: 'perspective', index: Number(perspectiveIndex) }
+                    : { kind: 'crop', corner: cropCorner };
+                overlay.setPointerCapture?.(event.pointerId);
+            });
+            overlay?.addEventListener('pointermove', (event) => {
+                const drag = editorState?.draggingOverlay;
+                if (!drag) return;
+                const p = pontoNoCanvas(event);
+                if (drag.kind === 'perspective') {
+                    editorState.perspectivePoints[drag.index] = p;
+                } else if (editorState.crop) {
+                    const crop = editorState.crop;
+                    let left = crop.x;
+                    let top = crop.y;
+                    let right = crop.x + crop.width;
+                    let bottom = crop.y + crop.height;
+                    if (drag.corner.includes('w')) left = p.x;
+                    if (drag.corner.includes('e')) right = p.x;
+                    if (drag.corner.includes('n')) top = p.y;
+                    if (drag.corner.includes('s')) bottom = p.y;
+                    editorState.crop = {
+                        x: Math.max(0, Math.min(left, right)),
+                        y: Math.max(0, Math.min(top, bottom)),
+                        width: Math.abs(right - left),
+                        height: Math.abs(bottom - top),
+                    };
+                }
+                atualizarOverlayEditor();
+            });
+            ['pointerup', 'pointercancel'].forEach((eventName) => overlay?.addEventListener(eventName, () => {
+                if (editorState) editorState.draggingOverlay = null;
+            }));
         }
 
         desenhar();
@@ -1195,21 +1766,32 @@ window.Caderno = (() => {
         } catch { /* sem lista: usa só o registo */ }
         let mudou = false;
         for (const foto of fotos) {
-            if (presentes ? presentes.has(foto.id) : enviados.has(foto.id)) {
-                if (!enviados.has(foto.id)) {
-                    enviados.add(foto.id);
+            const ids = [foto.id, foto.originalId, `${foto.id}_thumb`].filter(Boolean);
+            for (const id of ids) {
+                if (presentes ? presentes.has(id) : enviados.has(id)) {
+                    if (!enviados.has(id)) {
+                        enviados.add(id);
+                        mudou = true;
+                    }
+                    continue;
+                }
+                let blob = null;
+                try {
+                    blob = await lerFoto(id);
+                } catch { blob = null; }
+                if (!blob && id === `${foto.id}_thumb`) {
+                    let source = await lerFoto(foto.id).catch(() => null);
+                    if (!source) source = await buscarRemota(foto);
+                    if (source) {
+                        blob = await criarMiniatura(source).catch(() => null);
+                        if (blob) await guardarFoto(id, blob).catch(() => {});
+                    }
+                }
+                if (!blob || blob.size > FICHEIROS_MAX_BYTES) continue;
+                if (await enviarFoto({ ...foto, id }, blob)) {
+                    enviados.add(id);
                     mudou = true;
                 }
-                continue;
-            }
-            let blob = null;
-            try {
-                blob = await lerFoto(foto.id);
-            } catch { blob = null; }
-            if (!blob || blob.size > FICHEIROS_MAX_BYTES) continue;
-            if (await enviarFoto(foto, blob)) {
-                enviados.add(foto.id);
-                mudou = true;
             }
         }
         if (mudou) guardarEnviados(enviados);
@@ -1218,9 +1800,6 @@ window.Caderno = (() => {
     return { carregar, ligar, listar: () => fotos, abrir, apagar, editar: async (id) => {
         const foto = porId(id);
         if (!foto) return;
-        let blob = await lerFoto(foto.id).catch(() => null);
-        if (!blob) blob = await buscarRemota(foto);
-        if (blob) await abrirEditorBlob(blob, { foto });
-        else toast('Não foi possível carregar esta fotografia.', 'error');
+        await abrirFotoParaEditar(foto);
     } };
 })();

@@ -6275,8 +6275,9 @@ dialog::backdrop {
 
 .caderno-grid .pdf-card-preview img {
     height: 180px;
+    padding: 8px;
     border-radius: 0;
-    object-fit: cover;
+    object-fit: contain;
 }
 
 .caderno-grid-list {
@@ -6340,7 +6341,7 @@ dialog::backdrop {
 
 .caderno-editor-shell {
     display: grid;
-    grid-template-rows: 54px minmax(0, 1fr) 82px;
+    grid-template-rows: 54px minmax(0, 1fr) auto;
     width: 100%;
     height: 100%;
 }
@@ -6424,10 +6425,39 @@ dialog::backdrop {
 }
 
 .caderno-editor-canvas {
+    position: relative;
     min-height: 100%;
     display: grid;
     place-items: center;
     padding: 24px;
+}
+
+.caderno-editor-overlay {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+}
+
+.caderno-editor-overlay polygon,
+.caderno-editor-overlay rect {
+    fill: rgba(133, 133, 245, .12);
+    stroke: #8585f5;
+    stroke-width: 2;
+    stroke-dasharray: 7 4;
+    vector-effect: non-scaling-stroke;
+}
+
+.caderno-editor-overlay circle {
+    fill: #ededf0;
+    stroke: #8585f5;
+    stroke-width: 2;
+    cursor: grab;
+    pointer-events: all;
+    touch-action: none;
+    vector-effect: non-scaling-stroke;
 }
 
 #caderno-editor-canvas {
@@ -6537,7 +6567,7 @@ dialog::backdrop {
 
 .caderno-save-fields {
     display: grid;
-    grid-template-columns: minmax(160px, 1fr) 170px 140px minmax(180px, 1fr);
+    grid-template-columns: minmax(130px, 1fr) 150px 125px minmax(120px, .8fr) minmax(150px, 1fr);
     gap: 6px;
     min-width: 0;
     flex: 1 1 auto;
@@ -6575,11 +6605,7 @@ dialog::backdrop {
     }
 
     .caderno-save-fields {
-        grid-template-columns: minmax(140px, 1fr) 150px 130px;
-    }
-
-    #caderno-editor-observations {
-        display: none;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 }
 
@@ -6622,12 +6648,12 @@ dialog::backdrop {
     }
 
     .caderno-editor-shell {
-        grid-template-rows: 52px minmax(0, 1fr) 118px;
+        grid-template-rows: 52px minmax(0, 1fr) auto;
     }
 
     .caderno-editor-body {
         grid-template-columns: 1fr;
-        grid-template-rows: minmax(0, 1fr) 58px;
+        grid-template-rows: minmax(0, 1fr) 58px 126px;
     }
 
     .caderno-editor-tools {
@@ -6645,7 +6671,38 @@ dialog::backdrop {
     }
 
     .caderno-editor-properties {
-        display: none;
+        display: flex;
+        gap: 12px;
+        overflow-x: auto;
+        overflow-y: hidden;
+        padding: 7px;
+        border-top: 1px solid #29292e;
+        border-left: 0;
+        scrollbar-width: thin;
+    }
+
+    .caderno-editor-properties section {
+        min-width: 148px;
+        margin-bottom: 0;
+    }
+
+    .caderno-editor-properties .caderno-editor-property-row {
+        min-width: 140px;
+    }
+
+    .caderno-editor-properties h3 {
+        margin-bottom: 4px;
+    }
+
+    .caderno-editor-properties label {
+        gap: 0;
+        margin-top: 3px;
+        white-space: nowrap;
+    }
+
+    .caderno-editor-properties .caderno-editor-reset {
+        min-width: 126px;
+        align-self: flex-start;
     }
 
     .caderno-editor-canvas {
@@ -6660,19 +6717,24 @@ dialog::backdrop {
     .caderno-editor-save {
         align-items: stretch;
         flex-direction: column;
+        min-height: 132px;
         padding: 8px;
     }
 
     .caderno-save-fields {
-        grid-template-columns: 1fr 120px;
+        grid-template-columns: minmax(0, 1fr) 120px;
     }
 
-    #caderno-editor-observations {
-        display: none;
+    .caderno-save-fields #caderno-editor-observations {
+        grid-column: 1 / -1;
     }
 
     .caderno-editor-footer-actions {
         justify-content: flex-end;
+    }
+
+    .caderno-editor-save {
+        min-height: 190px;
     }
 }
 

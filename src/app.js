@@ -1636,6 +1636,7 @@ function toggleList() {
 function applyMarkdown(kind) {
     if (kind === 'bold') replaceRange('**', '**');
     else if (kind === 'italic') replaceRange('_', '_');
+    else if (kind === 'math') replaceRange('\\(', '\\)');
     else if (kind === 'code') replaceRange('`', '`');
     else if (kind === 'list') toggleList();
 }
