@@ -16,7 +16,7 @@ const DUVIDAS_KEY = 'study-journal-exames-duvidas';
 const EXAME_TAB_KEY = 'study-journal-exames-tab';
 const EXAME_DATA_KEY = 'study-journal-exames-data-alvo';
 
-const TABS = ['overview', 'syllabus', 'plan', 'revisions', 'practice', 'analytics'];
+const TABS = ['overview', 'plan', 'contents', 'review'];
 let catalog = window.__examCatalog || null;
 let catalogLoaded = !window.__examCatalogReady;
 if (window.__examCatalogReady) window.__examCatalogReady.then((d) => { catalog = d || catalog; catalogLoaded = true; });
@@ -72,6 +72,7 @@ function discNomeToId(nome) {
 let state = null;
 let ui = {
   tab: 'overview',
+  activeExamId: 'all',
   planRange: 'daily',
   collapsedSyllabusDisciplines: new Set(),
   topicQuery: '', topicFilterDisc: 'all', topicFilterEstado: 'all', topicFilterPriority: 'all',
@@ -79,6 +80,7 @@ let ui = {
   revQuery: '', revFilterDisc: 'all', revFilterEstado: 'all',
   duvQuery: '', duvFilterDisc: 'all', duvFilterEstado: 'all',
   planoView: 'lista', planoWeekOffset: 0,
+  revFilterType: 'all',
 };
 
 function defaultState() {
@@ -402,6 +404,24 @@ function topicLabel(id){ const t=getTopic(id); return t? t.titulo : ''; }
 function discLabel(id){ const e=getExam(id); return e? e.nome : 'Geral'; }
 function allTopicsFlat(){ return state.topics.filter(t=>(t.tipo==='topico' || t.kind==='topic') && !t.archived); }
 function engineTopics(){ return state.topics; }
+function activeExam(){ return ui.activeExamId && ui.activeExamId !== 'all' ? getExam(ui.activeExamId) : null; }
+function activeTopics(){ const exam=activeExam(); return exam ? allTopicsFlat().filter(t=>t.disciplinaId===exam.id) : allTopicsFlat(); }
+function activeEngineTopics(){ const exam=activeExam(); return exam ? state.topics.filter(t=>t.disciplinaId===exam.id || t.archived) : state.topics; }
+
+function renderExamSelector(){
+  const select=$('#ex-current-exam'); if(!select || !state) return;
+  const exams=state.exams.filter(e=>e.id!=='disc-geral');
+  if(ui.activeExamId==='all' || (ui.activeExamId && !exams.some(e=>e.id===ui.activeExamId))) ui.activeExamId=exams[0]?.id||'all';
+  select.innerHTML=`${exams.length>1?`<option value="all" ${ui.activeExamId==='all'?'selected':''}>Todos os exames</option>`:''}${exams.map(e=>`<option value="${esc(e.id)}" ${ui.activeExamId===e.id?'selected':''}>${esc(e.nome)}</option>`).join('')}`;
+  if(!select.dataset.bound){
+    select.dataset.bound='1';
+    select.addEventListener('change',()=>{
+      ui.activeExamId=select.value||'all';
+      try{localStorage.setItem('study-journal-exames-current-exam',ui.activeExamId);}catch{}
+      renderAll();
+    });
+  }
+}
 
 function topicStatusLabel(st){ return ({nao_iniciado:'Não iniciado', em_progresso:'Em estudo', concluido:'Concluído', precisa_revisao:'A rever'})[st]||st; }
 function topicStatusClass(st){ return ({nao_iniciado:'ex-badge-muted', em_progresso:'ex-badge-warn', concluido:'ex-badge-ok', precisa_revisao:'ex-badge-rev'})[st]||'ex-badge-muted'; }
@@ -586,7 +606,8 @@ function openSessionCompletion(session) {
 function $(sel, root=document){ return root.querySelector(sel); }
 function $all(sel, root=document){ return Array.from(root.querySelectorAll(sel)); }
 function setTab(name){
-  ui.tab = TABS.includes(name)?name:'overview';
+  const aliases = { syllabus:'contents', revisions:'review', practice:'plan', analytics:'overview' };
+  ui.tab = TABS.includes(name) ? name : (TABS.includes(aliases[name]) ? aliases[name] : 'overview');
   try { localStorage.setItem(EXAME_TAB_KEY, ui.tab); } catch {}
   $all('[data-exame-tab]').forEach(b=>b.setAttribute('aria-selected', String(b.dataset.exameTab===ui.tab)));
   $all('[data-exame-panel]').forEach(p=>{ p.hidden = p.dataset.examePanel !== ui.tab; });
@@ -594,6 +615,88 @@ function setTab(name){
 }
 function bindTabs(){
   $all('[data-exame-tab]').forEach(btn=>{ if(btn.dataset.bound) return; btn.dataset.bound='1'; btn.addEventListener('click', ()=>setTab(btn.dataset.exameTab)); });
+}
+
+function recommendationCategory(r){
+  if(r?.maintenance || r?.activityType==='revision') return 'Rever';
+  if(['exercises','practice','national_exam'].includes(r?.activityType)) return 'Praticar';
+  return 'Aprender';
+}
+
+function recommendationReason(r){
+  const reason=(r?.reasons||[]).filter(Boolean).slice(0,2).join(' · ').trim();
+  return reason || 'Consolidação recomendada';
+}
+
+function recommendationRow(r, index=0){
+  const topic=r?.topic||{};
+  const theme=(Array.isArray(r?.topicPath)&&r.topicPath.length)
+    ? r.topicPath[r.topicPath.length-1]
+    : 'Programa';
+  const activity=({theory:'Aprender',exercises:'Praticar',revision:'Rever',national_exam:'Prática de exame',practice:'Praticar'})[r?.activityType]||'Estudo';
+  const reason=recommendationReason(r);
+  const shortReason=reason.length>118 ? `${reason.slice(0,115).trim()}…` : reason;
+  const prereqs=Array.isArray(topic.blockedBy)&&topic.blockedBy.length
+    ? topic.blockedBy.map(id=>topicLabel(id)||'Pré-requisito').join(', ')
+    : (r.blocked?'Pré-requisitos por consolidar':'Nenhum bloqueio');
+  const steps=(r?.method?.steps||[]).filter(Boolean).slice(0,4);
+  const status=topicStatusLabel(topic.estado);
+  const progress=Number(topic.masteryPct)||0;
+  const priority=Number(r?.priority)||0;
+  const actionLabel=index===0?'Estudar':'Estudar';
+
+  return `<article class="ex-recommendation-row ${index===0?'is-featured':''}">
+    <div class="ex-recommendation-main">
+      <div class="ex-recommendation-heading">
+        <strong>${esc(topic.titulo||'Tópico')}</strong>
+        <span class="ex-recommendation-priority">${priority}/100</span>
+      </div>
+      <div class="ex-recommendation-meta">
+        <span>${esc(discLabel(topic.disciplinaId))}</span>
+        <span aria-hidden="true">·</span>
+        <span>${esc(theme)}</span>
+        <span aria-hidden="true">·</span>
+        <span>${r?.suggestedDurationMin||0} min</span>
+        <span aria-hidden="true">·</span>
+        <span>${esc(activity)}</span>
+      </div>
+      <p class="ex-recommendation-summary">${esc(shortReason)}</p>
+      <details class="ex-recommendation-details">
+        <summary><svg class="icon"><use href="#i-chevron-down"/></svg><span>Ver detalhes</span></summary>
+        <div class="ex-recommendation-detail-grid">
+          <div><span>Motivo completo</span><p>${esc(reason)}</p></div>
+          <div><span>Objetivo</span><p>${esc(r?.method?.objective||'Consolidar o conteúdo e aplicar o que foi estudado.')}</p></div>
+          <div><span>Pré-requisitos</span><p>${esc(prereqs)}</p></div>
+          <div><span>Estado e progresso</span><p>${esc(status)} · ${progress}% de domínio</p></div>
+          ${steps.length?`<div class="ex-recommendation-steps"><span>Atividade recomendada</span><ul>${steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul></div>`:''}
+        </div>
+      </details>
+    </div>
+    <div class="ex-recommendation-actions">
+      <button type="button" class="ex-btn ex-btn-primary ex-rec-study" data-review-suggest="${esc(topic.id)}" data-review-method="${esc(r?.method?.id||'')}" ${r?.blocked?`disabled title="${esc(r.reasons?.[0]||'Aguarda a consolidação dos pré-requisitos.')}"`:''}>${actionLabel}</button>
+      <details class="ex-recommendation-menu">
+        <summary class="ex-recommendation-more" aria-label="Mais ações" title="Mais ações">•••</summary>
+        <div class="ex-recommendation-menu-list">
+          <button type="button" data-suggest-snooze="${esc(topic.id)}">Adiar</button>
+        </div>
+      </details>
+    </div>
+  </article>`;
+}
+
+function recommendationGroups(recommendations){
+  const groups=[['Aprender','new'],['Praticar','practice'],['Rever','review']];
+  return groups.map(([label,category])=>{
+    const items=(recommendations||[]).map((r,index)=>({r,index})).filter(({r})=>{
+      const c=recommendationCategory(r);
+      return (category==='new'&&c==='Aprender')||(category==='practice'&&c==='Praticar')||(category==='review'&&c==='Rever');
+    });
+    if(!items.length) return '';
+    return `<section class="ex-recommendation-group">
+      <header><h4>${label}</h4><span>${items.length}</span></header>
+      <div class="ex-recommendation-list">${items.map(({r,index})=>recommendationRow(r,index)).join('')}</div>
+    </section>`;
+  }).join('');
 }
 
 // ---------- Overview / Dashboard ----------
@@ -605,10 +708,21 @@ function daysUntil(dateStr){
 function renderOverview(){
   const wrap = $('#exames-overview'); if(!wrap) return;
   ensureCurrentPlan();
-  const prog = progressOverall();
-  const revs = window.ExamEngine ? window.ExamEngine.pendingReviews(engineTopics()).length : 0;
-  const lastTopic = getTopic(state.ui.lastTopicId) || allTopicsFlat().sort((a,b)=>(b.ultimaAtividade||0)-(a.ultimaAtividade||0))[0];
-  const examsHtml = state.exams.filter(e=>e.id!=='disc-geral').map(e=>{
+  const exam=activeExam();
+  const visibleTopics=activeTopics();
+  const progBase = visibleTopics.length ? {
+    pct: Math.round(visibleTopics.filter(t=>t.estado!=='nao_iniciado').length/visibleTopics.length*100),
+    mastery: Math.round(visibleTopics.reduce((n,t)=>n+(Number(t.masteryPct)||0),0)/visibleTopics.length),
+    studied: visibleTopics.filter(t=>t.estado!=='nao_iniciado').length,
+    done: visibleTopics.filter(t=>t.estado==='concluido').length,
+    total: visibleTopics.length,
+    pending: visibleTopics.length-visibleTopics.filter(t=>t.estado==='concluido').length,
+  } : {pct:0,mastery:0,studied:0,done:0,total:0,pending:0};
+  const prog=progBase;
+  const revs = window.ExamEngine ? window.ExamEngine.pendingReviews(activeEngineTopics()).length : 0;
+  const activeFlat=activeTopics();
+  const lastTopic = getTopic(state.ui.lastTopicId) && (!exam || getTopic(state.ui.lastTopicId)?.disciplinaId===exam.id) ? getTopic(state.ui.lastTopicId) : activeFlat.sort((a,b)=>(b.ultimaAtividade||0)-(a.ultimaAtividade||0))[0];
+  const examsHtml = state.exams.filter(e=>e.id!=='disc-geral' && (!exam || e.id===exam.id)).map(e=>{
     const d = daysUntil(e.dataExame);
     const label = d==null ? 'Sem data' : (d>0 ? `${d} dias` : 'Hoje/Passado');
     const course = allTopicsFlat().filter(t=>t.disciplinaId===e.id);
@@ -617,13 +731,15 @@ function renderOverview(){
     const mastery = course.length ? Math.round(course.reduce((n,t)=>n+(Number(t.masteryPct)||0),0)/course.length) : 0;
     return `<article class="ex-count-card" style="--ex-accent:${esc(e.cor||'#7AA7D9')}"><div class="ex-count-top"><span class="ex-count-name">${esc(e.nome)}</span><span class="ex-count-date">${e.dataExame?esc(fmtDate(e.dataExame)):'Data por definir'}</span></div><div class="ex-count-days">${esc(label)}</div><div class="ex-count-bottom"><span>Matéria <b>${coursePct}%</b></span><span>Domínio <b>${mastery}%</b></span></div><div class="ex-bar"><div style="width:${coursePct}%"></div></div></article>`;
   }).join('');
-  const daily = state.activePlan?.daily?.items || [];
-  const recommendations = window.ExamEngine?.recommendTopics(engineTopics(), state.exams, state.settings, { today: todayKey(), limit: 4 }) || [];
+  const daily = (state.activePlan?.daily?.items || []).filter(x=>!exam || x.disciplinaId===exam.id);
+  const recommendations = window.ExamEngine?.recommendTopics(activeEngineTopics(), exam?[exam]:state.exams, state.settings, { today: todayKey(), limit: 4 }) || [];
   const focus = daily[0];
   const suggestionActivity = { theory: 'Teoria', exercises: 'Exercícios', revision: 'Revisão', national_exam: 'Exame nacional' };
   const dailyHtml = daily.length ? daily.slice(1,4).map(x=>`<div class="ex-focus-queue"><span>${esc(discLabel(x.disciplinaId))}</span><strong>${esc(topicLabel(x.topicId)||'Tópico')}</strong><small>${x.durationMin} min · ${esc(x.method?.label || (x.activity==='revision'?'Revisão':x.activity==='practice'?'Prática':'Aprendizagem'))}</small><button type="button" class="ex-btn ex-btn-sm" data-plan-start="${esc(x.id)}">Iniciar</button></div>`).join('') : '<div class="ex-empty">Sem sessões restantes para hoje.</div>';
-  const attentionHtml = recommendations.map((r)=>`<div class="ex-recommendation"><div class="ex-recommendation-title"><strong>${esc(r.topic.titulo)}</strong><span>${r.priority}/100</span></div><small>${esc(discLabel(r.topic.disciplinaId))} · ${esc(r.topicPath.join(' · ')||'Programa')} · ${esc(suggestionActivity[r.activityType]||r.activityType)} · ${esc(r.method.label)} · ${r.suggestedDurationMin} min · domínio ${Number(r.topic.masteryPct)||0}%${r.blocked?' · pré-requisitos':''}</small><p>${esc(r.reasons.slice(0,2).join(' · ')||'Consolidação recomendada')}</p><p>${esc(r.method.objective)}</p><div class="ex-recommendation-actions"><button type="button" class="ex-btn ex-btn-sm" data-review-suggest="${esc(r.topic.id)}" data-review-method="${esc(r.method.id)}" ${r.blocked?`disabled title="${esc(r.reasons[0]||'Aguarda a consolidação dos pré-requisitos.')}"`:''}>Estudar</button><button type="button" class="ex-btn ex-btn-sm" data-suggest-snooze="${esc(r.topic.id)}">Adiar</button></div></div>`).join('') || '<div class="ex-empty">As recomendações aparecem quando existirem tópicos no programa.</div>';
-  const bySubject = state.exams.filter(e=>e.id!=='disc-geral').map(e=>{
+  const attentionHtml = recommendations.length
+    ? recommendationGroups(recommendations)
+    : '<div class="ex-empty ex-empty-inline">Sem sugestões neste momento.</div>';
+  const bySubject = state.exams.filter(e=>e.id!=='disc-geral' && (!exam || e.id===exam.id)).map(e=>{
     const ts=allTopicsFlat().filter(t=>t.disciplinaId===e.id); const pct=ts.length?Math.round(ts.filter(t=>t.estado!=='nao_iniciado').length/ts.length*100):0;
     return `<div class="ex-subject-progress"><div><span>${esc(e.nome)}</span><strong>Estudado ${pct}% · Domínio ${ts.length?Math.round(ts.reduce((n,t)=>n+(Number(t.masteryPct)||0),0)/ts.length):0}%</strong></div><div class="ex-bar"><div style="width:${pct}%;background:${esc(e.cor||'#8994a8')}"></div></div></div>`;
   }).join('');
@@ -883,12 +999,14 @@ function ensureDomainSub(disciplinaId, domTitle='Geral', subTitle='Geral'){
 function renderTopics(){
   const wrap = $('#exames-topicos'); if(!wrap) return;
   if(arrastoTopico) return; // não trocar o DOM a meio de um arrasto
+  const exam=activeExam();
   const discOpts = state.exams.map(e=>`<option value="${esc(e.id)}" ${ui.topicFilterDisc===e.id?'selected':''}>${esc(e.nome)}</option>`).join('');
   const discFormOpts = state.exams.filter(e=>e.id!=='disc-geral').concat(state.exams.filter(e=>e.id==='disc-geral')).map(e=>`<option value="${esc(e.id)}">${esc(e.nome)}</option>`).join('');
   const q = (ui.topicQuery||'').toLowerCase().trim();
   const vista = lerVistaTopicos();
 
   const tops = allTopicsFlat().filter(t=>{
+    if(exam && t.disciplinaId!==exam.id) return false;
     if(ui.topicFilterDisc!=='all' && t.disciplinaId!==ui.topicFilterDisc) return false;
     if(ui.topicFilterEstado!=='all' && t.estado!==ui.topicFilterEstado) return false;
     if(ui.topicFilterPriority==='high' && Number(t.importancia||t.prioridade||3)<4) return false;
@@ -910,7 +1028,7 @@ function renderTopics(){
     return `<details class="ex-curriculum-group" ${depth<2?'open':''}><summary><span>${esc(node.titulo)}</span><small>${visibleKids.length} ${visibleKids.length===1?'tópico':'itens'}</small></summary><div class="ex-curriculum-children">${visibleKids.map(k=>treeNode(k,depth+1)).join('')}</div></details>`;
   }
   function hasVisible(node){ return state.topics.some(t=>t.parentId===node.id && !t.archived && ((t.kind==='topic'||t.tipo==='topico') ? visible.has(t.id) : hasVisible(t))); }
-  const discs = state.exams.filter(e=> ui.topicFilterDisc==='all' ? e.id!=='disc-geral' && state.topics.some(t=>t.disciplinaId===e.id&&!t.archived) : e.id===ui.topicFilterDisc);
+  const discs = state.exams.filter(e=> (!exam || e.id===exam.id) && (ui.topicFilterDisc==='all' ? e.id!=='disc-geral' && state.topics.some(t=>t.disciplinaId===e.id&&!t.archived) : e.id===ui.topicFilterDisc));
   let treeHtml = '';
   discs.forEach(d=>{
     const roots = state.topics.filter(t=>t.disciplinaId===d.id && !t.parentId && !t.archived);
@@ -921,8 +1039,8 @@ function renderTopics(){
   if(!treeHtml) treeHtml = `<div class="ex-card ex-empty">Sem tópicos para os filtros atuais.</div>`;
 
   wrap.innerHTML = `
-    <div class="ex-card ex-form-card">
-      <div class="ex-section-head"><h3>Adicionar tópico personalizado</h3></div>
+    <details class="ex-card ex-form-card ex-disclosure">
+      <summary><span>Adicionar tópico personalizado</span><span class="ex-muted-sm">Opcional</span></summary>
       <form id="ex-topic-form" class="ex-form-grid ex-form-topics">
         <select id="ex-topic-disc" class="ex-input">${discFormOpts}</select>
         <input id="ex-topic-dom" class="ex-input" placeholder="Domínio" value="Geral">
@@ -936,7 +1054,7 @@ function renderTopics(){
         </select>
         <button type="submit" class="ex-btn ex-btn-primary">Adicionar</button>
       </form>
-    </div>
+    </details>
 
     <div class="ex-card ex-toolbar">
       <input id="ex-topic-q" class="ex-input" placeholder="Pesquisar tópicos…" value="${esc(ui.topicQuery)}">
@@ -955,7 +1073,7 @@ function renderTopics(){
       </div>
     </div>
 
-    ${vista === 'quadro' ? boardTopicsHtml(tops) : `<div class="ex-syllabus-explorer"><aside class="ex-syllabus-sidebar"><span class="ex-eyebrow">DISCIPLINAS</span><button type="button" data-syllabus-disc="all" class="${ui.topicFilterDisc==='all'?'is-active':''}">Todas <span>${allTopicsFlat().length}</span></button>${state.exams.filter(e=>e.id!=='disc-geral').map(e=>`<button type="button" data-syllabus-disc="${esc(e.id)}" class="${ui.topicFilterDisc===e.id?'is-active':''}"><i style="--ex-accent:${esc(e.cor||'#7AA7D9')}"></i>${esc(e.nome)}<span>${allTopicsFlat().filter(t=>t.disciplinaId===e.id).length}</span></button>`).join('')}</aside><div class="ex-topics-tree">${treeHtml}</div></div>`}
+    ${vista === 'quadro' ? boardTopicsHtml(tops) : `<div class="ex-syllabus-explorer"><aside class="ex-syllabus-sidebar"><span class="ex-eyebrow">DISCIPLINAS</span><button type="button" data-syllabus-disc="all" class="${ui.topicFilterDisc==='all'?'is-active':''}">Todas <span>${activeTopics().length}</span></button>${state.exams.filter(e=>e.id!=='disc-geral' && (!exam || e.id===exam.id)).map(e=>`<button type="button" data-syllabus-disc="${esc(e.id)}" class="${ui.topicFilterDisc===e.id?'is-active':''}"><i style="--ex-accent:${esc(e.cor||'#7AA7D9')}"></i>${esc(e.nome)}<span>${allTopicsFlat().filter(t=>t.disciplinaId===e.id).length}</span></button>`).join('')}</aside><div class="ex-topics-tree">${treeHtml}</div></div>`}
   `;
 
   $('#ex-topic-form')?.addEventListener('submit', e=>{
@@ -1102,12 +1220,14 @@ function getMat(id){ return state.materials.find(m=>m.id===id); }
 function matTypeLabel(t){ return ({pdf:'PDF',documento:'Documento',resumo:'Resumo',apontamento:'Apontamento',exame:'Exame nacional',ficha:'Ficha',link:'Link',formula:'Fórmula',imagem:'Imagem'})[t]||t; }
 function renderMateriais(){
   const wrap = $('#exames-materiais'); if(!wrap) return;
-  const discOpts = state.exams.map(e=>`<option value="${esc(e.id)}" ${ui.matFilterDisc===e.id?'selected':''}>${esc(e.nome)}</option>`).join('');
-  const discForm = state.exams.map(e=>`<option value="${esc(e.id)}">${esc(e.nome)}</option>`).join('');
-  const topForm = allTopicsFlat().map(t=>`<option value="${esc(t.id)}">${esc(discLabel(t.disciplinaId))} · ${esc(t.titulo)}</option>`).join('');
+  const exam=activeExam();
+  const discOpts = state.exams.filter(e=>e.id!=='disc-geral' && (!exam || e.id===exam.id)).map(e=>`<option value="${esc(e.id)}" ${ui.matFilterDisc===e.id?'selected':''}>${esc(e.nome)}</option>`).join('');
+  const discForm = state.exams.filter(e=>e.id!=='disc-geral' && (!exam || e.id===exam.id)).map(e=>`<option value="${esc(e.id)}">${esc(e.nome)}</option>`).join('');
+  const topForm = activeTopics().map(t=>`<option value="${esc(t.id)}">${esc(discLabel(t.disciplinaId))} · ${esc(t.titulo)}</option>`).join('');
   const q = (ui.matQuery||'').toLowerCase().trim();
   const tagq = (ui.matFilterTag||'').toLowerCase().trim();
   const list = state.materials.filter(m=>{
+    if(exam && m.disciplinaId!==exam.id) return false;
     if(ui.matFilterDisc!=='all' && m.disciplinaId!==ui.matFilterDisc) return false;
     if(ui.matFilterTipo!=='all' && m.tipo!==ui.matFilterTipo) return false;
     if(tagq && !(m.etiquetas||[]).some(t=>t.toLowerCase().includes(tagq))) return false;
@@ -1197,13 +1317,14 @@ function matRow(m){
 function getIssue(id){ return state.issues.find(i=>i.id===id); }
 function isErroTipo(t){ return ['erro_teste','erro_exame','exercicio_dificil','duvida'].includes(t); }
 function isRevisaoTipo(t){ return ['conceito','formula','resolucao'].includes(t); }
-function issueTypeLabel(t){ return ({conceito:'Conceito', formula:'Fórmula', duvida:'Dúvida', exercicio_dificil:'Exercício difícil', erro_teste:'Erro em teste', erro_exame:'Erro em exame', resolucao:'Resolução/Explicação'})[t]||t; }
+function issueTypeLabel(t){ return ({conceito:'Conceito', tema:'Tema', formula:'Fórmula', duvida:'Dúvida', exercicio_dificil:'Exercício para rever', erro_teste:'Erro', erro_exame:'Erro de exame', resolucao:'Resolução'})[t]||t; }
 
 function renderPractice(){
   const root=$('#exames-pratica-controls'); if(!root) return;
-  const discForm=state.exams.filter(e=>e.id!=='disc-geral').map(e=>`<option value="${esc(e.id)}">${esc(e.nome)}</option>`).join('');
-  const topicForm=allTopicsFlat().map(t=>`<option value="${esc(t.id)}">${esc(discLabel(t.disciplinaId))} · ${esc(t.titulo)}</option>`).join('');
-  const recent=[...state.practice].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).slice(0,20);
+  const exam=activeExam();
+  const discForm=state.exams.filter(e=>e.id!=='disc-geral' && (!exam || e.id===exam.id)).map(e=>`<option value="${esc(e.id)}">${esc(e.nome)}</option>`).join('');
+  const topicForm=activeTopics().map(t=>`<option value="${esc(t.id)}">${esc(discLabel(t.disciplinaId))} · ${esc(t.titulo)}</option>`).join('');
+  const recent=[...state.practice].filter(p=>!exam || p.disciplinaId===exam.id).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).slice(0,20);
   root.innerHTML=`<section class="ex-card"><div class="ex-section-head"><div><h3>Registar prática</h3><span class="ex-muted-sm">Exercícios, exames nacionais e simulados.</span></div></div>
     <form id="practice-form" class="ex-form-grid ex-form-issues">
       <select name="kind" class="ex-input"><option value="exercise">Exercícios</option><option value="national_exam">Exame nacional</option><option value="mock_exam">Simulado</option></select>
@@ -1229,20 +1350,21 @@ function renderPractice(){
 
 function renderRevisao(){
   const wrap = $('#exames-revisao'); if(!wrap) return;
-  const pending = window.ExamEngine?.pendingReviews(engineTopics()) || [];
+  const exam=activeExam();
+  const pending = window.ExamEngine?.pendingReviews(activeEngineTopics()) || [];
   const pendingHtml = `<section class="ex-card"><div class="ex-section-head"><div><h3>Revisões pendentes hoje</h3><span class="ex-muted-sm">Intervalos adaptativos: 1, 3, 7, 14 e 30+ dias.</span></div><span class="ex-badge-count">${pending.length}</span></div><div class="ex-list">${pending.length?pending.map(({topic,daysLate,score})=>`<div class="ex-row"><div class="ex-row-main"><strong>${esc(topic.titulo)}</strong><div class="ex-row-meta"><span>${esc(discLabel(topic.disciplinaId))}</span><span>Domínio ${Number(topic.masteryPct)||0}%</span><span>${daysLate?`${daysLate} dia(s) de atraso`:'Hoje'}</span><span>Prioridade ${score}/100</span></div></div><button type="button" class="ex-btn ex-btn-primary" data-review-topic="${esc(topic.id)}">Rever e registar</button></div>`).join(''):'<div class="ex-empty">Sem revisões vencidas. Continua a registar os resultados das sessões.</div>'}</div></section>`;
-  const recommendations = window.ExamEngine?.recommendTopics(engineTopics(), state.exams, state.settings, { today: todayKey(), limit: 8 }) || [];
+  const recommendations = window.ExamEngine?.recommendTopics(activeEngineTopics(), exam?[exam]:state.exams, state.settings, { today: todayKey(), limit: 8 }) || [];
   const smart = recommendations.filter(r=>!r.maintenance).slice(0,4);
   const maintenance = recommendations.filter(r=>r.maintenance).slice(0,4);
   const suggestionActivity = { theory: 'Teoria', exercises: 'Exercícios', revision: 'Revisão', national_exam: 'Exame nacional' };
-  const suggestionRow = (r,label) => `<div class="ex-row"><div class="ex-row-main"><strong>${esc(r.topic.titulo)}</strong><div class="ex-row-meta"><span>${esc(discLabel(r.topic.disciplinaId))} · ${esc(r.topicPath.join(' · ')||'Programa')}</span><span>${esc(suggestionActivity[r.activityType]||r.activityType)} · ${esc(r.method.label)} · ${r.suggestedDurationMin} min</span><span>Prioridade ${r.priority}/100</span><span>${esc(r.reasons.slice(0,2).join(' · ')||'Consolidação recomendada')}</span><span>${esc(r.method.objective)}</span></div></div><div class="ex-row-actions"><button type="button" class="ex-btn ex-btn-sm" data-review-suggest="${esc(r.topic.id)}" data-review-method="${esc(r.method.id)}" ${r.blocked?`disabled title="${esc(r.reasons[0]||'Aguarda a consolidação dos pré-requisitos.')}"`:''}>${label}</button><button type="button" class="ex-btn ex-btn-sm" data-suggest-snooze="${esc(r.topic.id)}">Adiar</button></div></div>`;
-  const suggestionsHtml = `<section class="ex-card"><div class="ex-section-head"><div><span class="ex-eyebrow">MÉTODO + MOTIVO</span><h3>O que estudar a seguir</h3></div><span class="ex-muted-sm">${smart.length} sugestões</span></div><div class="ex-list">${smart.length?smart.map(r=>suggestionRow(r,'Estudar')).join(''):'<div class="ex-empty">Sem sugestões para agora.</div>'}</div></section>`;
-  const maintenanceHtml = maintenance.length ? `<section class="ex-card"><div class="ex-section-head"><div><span class="ex-eyebrow">MANUTENÇÃO</span><h3>Tópicos dominados</h3></div><span class="ex-muted-sm">Carga mínima</span></div><div class="ex-list">${maintenance.map(r=>suggestionRow(r,'Rever')).join('')}</div></section>` : '';
-  const discOpts = state.exams.map(e=>`<option value="${esc(e.id)}" ${ui.revFilterDisc===e.id?'selected':''}>${esc(e.nome)}</option>`).join('');
-  const discForm = state.exams.map(e=>`<option value="${esc(e.id)}">${esc(e.nome)}</option>`).join('');
-  const topForm = allTopicsFlat().map(t=>`<option value="${esc(t.id)}">${esc(discLabel(t.disciplinaId))} · ${esc(t.titulo)}</option>`).join('');
+  const suggestionsHtml = `<section class="ex-card ex-smart-recommendations"><div class="ex-section-head"><div><span class="ex-eyebrow">PRÓXIMOS PASSOS</span><h3>O que estudar a seguir</h3></div><span class="ex-muted-sm">${smart.length} sugestões</span></div>${smart.length?recommendationGroups(smart):'<div class="ex-empty ex-empty-inline">Sem sugestões neste momento.</div>'}</section>`;
+  const maintenanceHtml = maintenance.length ? `<section class="ex-card ex-smart-recommendations"><div class="ex-section-head"><div><span class="ex-eyebrow">MANUTENÇÃO</span><h3>Tópicos dominados</h3></div><span class="ex-muted-sm">Carga mínima</span></div><div class="ex-recommendation-list">${maintenance.map((r,index)=>recommendationRow({...r,maintenance:true},index)).join('')}</div></section>` : '';
+  const discOpts = state.exams.filter(e=>e.id!=='disc-geral' && (!exam || e.id===exam.id)).map(e=>`<option value="${esc(e.id)}" ${ui.revFilterDisc===e.id?'selected':''}>${esc(e.nome)}</option>`).join('');
+  const discForm = state.exams.filter(e=>e.id!=='disc-geral' && (!exam || e.id===exam.id)).map(e=>`<option value="${esc(e.id)}">${esc(e.nome)}</option>`).join('');
+  const topForm = activeTopics().map(t=>`<option value="${esc(t.id)}">${esc(discLabel(t.disciplinaId))} · ${esc(t.titulo)}</option>`).join('');
   const q=(ui.revQuery||'').toLowerCase().trim();
   const list = state.issues.filter(i=>{
+    if(exam && i.disciplinaId!==exam.id) return false;
     // revisão: conceitos/fórmulas/resoluções e também itens marcados precisa revisão
     if(!(isRevisaoTipo(i.tipo) || i.estado==='precisa_revisao')) return false;
     if(ui.revFilterDisc!=='all' && i.disciplinaId!==ui.revFilterDisc) return false;
@@ -1296,11 +1418,12 @@ function renderRevisao(){
 
 function renderDuvidasErros(){
   const wrap = $('#exames-duvidas-erros'); if(!wrap) return;
-  const discOpts = state.exams.map(e=>`<option value="${esc(e.id)}" ${ui.duvFilterDisc===e.id?'selected':''}>${esc(e.nome)}</option>`).join('');
-  const discForm = state.exams.map(e=>`<option value="${esc(e.id)}">${esc(e.nome)}</option>`).join('');
-  const topForm = allTopicsFlat().map(t=>`<option value="${esc(t.id)}">${esc(discLabel(t.disciplinaId))} · ${esc(t.titulo)}</option>`).join('');
+  const exam=activeExam();
+  const discOpts = state.exams.filter(e=>e.id!=='disc-geral' && (!exam || e.id===exam.id)).map(e=>`<option value="${esc(e.id)}" ${ui.duvFilterDisc===e.id?'selected':''}>${esc(e.nome)}</option>`).join('');
+  const discForm = state.exams.filter(e=>e.id!=='disc-geral' && (!exam || e.id===exam.id)).map(e=>`<option value="${esc(e.id)}">${esc(e.nome)}</option>`).join('');
+  const topForm = activeTopics().map(t=>`<option value="${esc(t.id)}">${esc(discLabel(t.disciplinaId))} · ${esc(t.titulo)}</option>`).join('');
   const q=(ui.duvQuery||'').toLowerCase().trim();
-  const base = state.issues.filter(i=>isErroTipo(i.tipo) || i.tipo==='conceito' || i.tipo==='formula');
+  const base = state.issues.filter(i=>(isErroTipo(i.tipo) || i.tipo==='conceito' || i.tipo==='formula') && (!exam || i.disciplinaId===exam.id));
   const list = base.filter(i=>{
     if(!isErroTipo(i.tipo) && i.estado==='resolvido') return false; // keep focus on difficulties in this tab
     if(ui.duvFilterDisc!=='all' && i.disciplinaId!==ui.duvFilterDisc) return false;
@@ -1427,6 +1550,150 @@ function ondeEstouAFalhar(){
   return { falhasPorTopico, errosPorCorrigir };
 }
 
+function openUnifiedReviewRecord(issueId=''){
+  const issue=issueId?getIssue(issueId):null;
+  const exam=activeExam();
+  const examOptions=state.exams.filter(e=>e.id!=='disc-geral' && (!exam || e.id===exam.id)).map(e=>`<option value="${esc(e.id)}" ${(issue?.disciplinaId||exam?.id||state.exams[0]?.id)===e.id?'selected':''}>${esc(e.nome)}</option>`).join('');
+  const topicOptions=activeTopics().map(t=>`<option value="${esc(t.id)}" ${issue?.topicId===t.id?'selected':''}>${esc(discLabel(t.disciplinaId))} · ${esc(t.titulo)}</option>`).join('');
+  const selectedType=issue?.tipo||'conceito';
+  const dlg=document.createElement('dialog');
+  dlg.className='ex-dialog ex-review-record-dialog';
+  dlg.innerHTML=`<form class="ex-dialog-inner">
+    <div class="ex-dialog-head"><div><span class="ex-eyebrow">REGISTO DE ESTUDO</span><h3>${issue?'Editar registo':'Novo registo'}</h3></div><button type="button" class="ex-btn ex-btn-sm" data-review-record-close>Fechar</button></div>
+    <div class="ex-dialog-body ex-review-record-form">
+      <label class="ex-label">Tipo<select id="review-record-type" class="ex-input">
+        <option value="conceito" ${selectedType==='conceito'?'selected':''}>Conceito</option>
+        <option value="tema" ${selectedType==='tema'?'selected':''}>Tema</option>
+        <option value="formula" ${selectedType==='formula'?'selected':''}>Fórmula</option>
+        <option value="duvida" ${selectedType==='duvida'?'selected':''}>Dúvida</option>
+        <option value="erro_teste" ${selectedType==='erro_teste'||selectedType==='erro_exame'?'selected':''}>Erro</option>
+        <option value="exercicio_dificil" ${selectedType==='exercicio_dificil'?'selected':''}>Exercício para rever</option>
+      </select></label>
+      <label class="ex-label">Disciplina<select id="review-record-disc" class="ex-input">${examOptions}</select></label>
+      <label class="ex-label">Tópico associado<select id="review-record-topic" class="ex-input"><option value="">Sem tópico</option>${topicOptions}</select></label>
+      <label class="ex-label">Estado<select id="review-record-status" class="ex-input">${['por_resolver','em_analise','precisa_revisao','resolvido'].map(s=>`<option value="${s}" ${(issue?.estado||'precisa_revisao')===s?'selected':''}>${issueStatusLabel(s)}</option>`).join('')}</select></label>
+      <label class="ex-label ex-span-full">Título<input id="review-record-title" class="ex-input" value="${esc(issue?.titulo||'')}" required></label>
+      <label class="ex-label ex-span-full" data-review-description>Descrição<textarea id="review-record-description" class="ex-input" rows="3">${esc(issue?.descricao||'')}</textarea></label>
+      <label class="ex-label ex-span-full" data-review-resolution>Resolução / explicação<textarea id="review-record-resolution" class="ex-input" rows="3">${esc(issue?.resolucao||'')}</textarea></label>
+      <label class="ex-label ex-span-full" data-review-date>Próxima revisão<input id="review-record-date" type="date" class="ex-input" value="${esc(issue?.nextReviewDate||issue?.proximaRevisao||'')}"></label>
+    </div>
+    <div class="ex-dialog-foot"><button type="button" class="ex-btn" data-review-record-close>Cancelar</button><button type="submit" class="ex-btn ex-btn-primary">${issue?'Guardar alterações':'Criar registo'}</button></div>
+  </form>`;
+  document.body.append(dlg);
+  const close=()=>{dlg.close();dlg.remove();};
+  dlg.querySelectorAll('[data-review-record-close]').forEach(b=>b.addEventListener('click',close));
+  dlg.addEventListener('click',e=>{if(e.target===dlg)close();});
+  const syncFields=()=>{
+    const type=dlg.querySelector('#review-record-type').value;
+    const resolution=dlg.querySelector('[data-review-resolution]');
+    const dateField=dlg.querySelector('[data-review-date]');
+    if(resolution) resolution.hidden=!['duvida','erro_teste','erro_exame','exercicio_dificil','resolucao'].includes(type);
+    if(dateField) dateField.hidden=['duvida','erro_teste','erro_exame','exercicio_dificil'].includes(type);
+  };
+  dlg.querySelector('#review-record-type').addEventListener('change',syncFields);
+  syncFields();
+  dlg.querySelector('form').addEventListener('submit',e=>{
+    e.preventDefault();
+    const type=dlg.querySelector('#review-record-type').value;
+    const disciplinaId=dlg.querySelector('#review-record-disc').value;
+    const topicId=dlg.querySelector('#review-record-topic').value;
+    const titulo=dlg.querySelector('#review-record-title').value.trim();
+    if(!titulo)return miniToast('Escreve um título.', 'warn');
+    const record=issue||{id:uid('iss'),createdAt:Date.now(),origem:'manual'};
+    record.tipo=type==='tema'?'conceito':type;
+    record.temaTipo=type==='tema'?'tema':'';
+    record.disciplinaId=disciplinaId;
+    record.topicId=topicId;
+    record.estado=dlg.querySelector('#review-record-status').value;
+    record.titulo=titulo;
+    record.descricao=dlg.querySelector('#review-record-description').value.trim();
+    record.resolucao=dlg.querySelector('#review-record-resolution').value.trim();
+    record.nextReviewDate=dlg.querySelector('#review-record-date').value||'';
+    record.updatedAt=Date.now();
+    if(!issue) state.issues.unshift(record);
+    if(['duvida','erro_teste','erro_exame','exercicio_dificil','conceito','formula','tema','resolucao'].includes(type) && window.ReviewSystem?.criarAPartirDeDuvida){
+      try{window.ReviewSystem.criarAPartirDeDuvida({id:record.id,disciplina:discLabel(disciplinaId),titulo:record.titulo,texto:record.descricao||record.resolucao||''});}catch{}
+    }
+    close(); saveState(); miniToast(issue?'Registo atualizado.':'Registo criado.');
+  });
+  dlg.showModal();
+}
+
+function compactIssueRow(i){
+  const next=i.nextReviewDate||i.proximaRevisao||'';
+  return `<div class="ex-review-record-row" data-review-record-open="${esc(i.id)}" role="button" tabindex="0">
+    <span class="ex-review-record-dot ${issueStatusClass(i.estado)}" aria-hidden="true"></span>
+    <span class="ex-review-record-main"><strong>${esc(i.titulo)}</strong><span>${esc(issueTypeLabel(i.temaTipo==='tema'?'tema':i.tipo))} · ${esc(discLabel(i.disciplinaId))}${i.topicId?` · ${esc(topicLabel(i.topicId))}`:''}</span></span>
+    <span class="ex-badge ${issueStatusClass(i.estado)}">${esc(issueStatusLabel(i.estado))}</span>
+    ${next?`<span class="ex-review-record-date">${esc(fmtDate(next))}</span>`:'<span class="ex-review-record-date ex-muted-sm">Sem data</span>'}
+    <details class="ex-review-record-menu" data-record-menu><summary aria-label="Mais ações" title="Mais ações">•••</summary><div><button type="button" data-iss-rever="${esc(i.id)}">Rever</button><button type="button" data-iss-del="${esc(i.id)}">Apagar</button></div></details>
+  </div>`;
+}
+
+function renderRevisaoCompact(){
+  const wrap=$('#exames-revisao');if(!wrap)return;
+  const exam=activeExam();
+  const pending=window.ExamEngine?.pendingReviews(activeEngineTopics())||[];
+  const doubts=state.issues.filter(i=>!exam||i.disciplinaId===exam.id).filter(i=>i.tipo==='duvida');
+  const errors=state.issues.filter(i=>!exam||i.disciplinaId===exam.id).filter(i=>['erro_teste','erro_exame','exercicio_dificil'].includes(i.tipo)&&i.estado!=='resolvido');
+  const q=(ui.revQuery||'').toLowerCase().trim();
+  const list=state.issues.filter(i=>{
+    if(exam&&i.disciplinaId!==exam.id)return false;
+    if(ui.revFilterDisc!=='all'&&i.disciplinaId!==ui.revFilterDisc)return false;
+    if(ui.revFilterEstado!=='all'&&i.estado!==ui.revFilterEstado)return false;
+    if(ui.revFilterType!=='all'&&(i.temaTipo==='tema'?'tema':i.tipo)!==ui.revFilterType)return false;
+    if(q){const hay=`${i.titulo} ${i.descricao||''} ${i.resolucao||''} ${discLabel(i.disciplinaId)} ${i.topicId?topicLabel(i.topicId):''}`.toLowerCase();if(!hay.includes(q))return false;}
+    return true;
+  }).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
+  const upcomingTopics=allTopicsFlat().filter(t=>!exam||t.disciplinaId===exam.id).filter(t=>t.nextReviewDate&&t.nextReviewDate>=todayKey()).sort((a,b)=>a.nextReviewDate.localeCompare(b.nextReviewDate)).slice(0,6);
+  const upcomingRecords=state.issues.filter(i=>!exam||i.disciplinaId===exam.id).filter(i=>i.nextReviewDate&&i.nextReviewDate>=todayKey()).sort((a,b)=>String(a.nextReviewDate).localeCompare(String(b.nextReviewDate))).slice(0,6);
+  const reviewHistory=state.reviews.filter(r=>!exam||r.disciplinaId===exam.id).slice().sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).slice(0,8);
+  const discOpts=state.exams.filter(e=>e.id!=='disc-geral'&&(!exam||e.id===exam.id)).map(e=>`<option value="${esc(e.id)}" ${ui.revFilterDisc===e.id?'selected':''}>${esc(e.nome)}</option>`).join('');
+  wrap.innerHTML=`<header class="ex-review-workspace-head">
+      <div><span class="ex-eyebrow">REVISÃO</span><h2>Memória ativa</h2></div>
+      <button type="button" class="ex-btn ex-btn-primary" data-review-record-new><span aria-hidden="true">+</span> Novo registo</button>
+    </header>
+    <section class="ex-review-stats"><div><strong>${pending.length}</strong><span>Revisões pendentes</span></div><div><strong>${doubts.length}</strong><span>Dúvidas registadas</span></div><div><strong>${errors.length}</strong><span>Erros por resolver</span></div></section>
+    <section class="ex-review-agenda">
+      <div class="ex-review-agenda-tabs"><button type="button" class="is-active" data-review-agenda-tab="agenda">Agenda</button><button type="button" data-review-agenda-tab="history">Histórico</button></div>
+      <div data-review-agenda-panel="agenda" class="ex-review-agenda-list">${(upcomingTopics.length||upcomingRecords.length)?`${upcomingTopics.map(t=>`<div class="ex-review-agenda-row"><span>${esc(fmtDate(t.nextReviewDate))}</span><strong>${esc(t.titulo)}</strong><small>${esc(discLabel(t.disciplinaId))} · ${Number(t.masteryPct)||0}%</small><button type="button" class="ex-btn ex-btn-sm" data-review-topic="${esc(t.id)}">Rever</button></div>`).join('')}${upcomingRecords.map(i=>`<div class="ex-review-agenda-row"><span>${esc(fmtDate(i.nextReviewDate))}</span><strong>${esc(i.titulo)}</strong><small>${esc(issueTypeLabel(i.tipo))} · ${esc(discLabel(i.disciplinaId))}</small><button type="button" class="ex-btn ex-btn-sm" data-review-record-open="${esc(i.id)}">Abrir</button></div>`).join('')}`:'<div class="ex-empty ex-empty-inline">Sem revisões agendadas.</div>'}</div>
+      <div data-review-agenda-panel="history" class="ex-review-agenda-list" hidden>${reviewHistory.length?reviewHistory.map(r=>`<div class="ex-review-agenda-row"><span>${esc(fmtDate(r.date))}</span><strong>${esc(topicLabel(r.topicId)||'Revisão')}</strong><small>${esc(discLabel(r.disciplinaId))}</small><b>${r.masteryPct==null?'—':`${Number(r.masteryPct)}%`}</b></div>`).join(''):'<div class="ex-empty ex-empty-inline">Sem histórico recente.</div>'}</div>
+    </section>
+    <section class="ex-review-list-section">
+      <div class="ex-review-toolbar"><label><svg class="icon"><use href="#i-search"/></svg><input id="ex-review-search" class="ex-input" placeholder="Pesquisar registos…" value="${esc(ui.revQuery)}"></label><select id="ex-review-fdisc" class="ex-input"><option value="all">Todas as disciplinas</option>${discOpts}</select><select id="ex-review-festado" class="ex-input"><option value="all">Todos os estados</option>${['por_resolver','em_analise','resolvido','precisa_revisao'].map(s=>`<option value="${s}" ${ui.revFilterEstado===s?'selected':''}>${issueStatusLabel(s)}</option>`).join('')}</select><select id="ex-review-ftype" class="ex-input"><option value="all" ${ui.revFilterType==='all'?'selected':''}>Todos os tipos</option>${[['conceito','Conceito'],['tema','Tema'],['formula','Fórmula'],['duvida','Dúvida'],['erro_teste','Erro'],['exercicio_dificil','Exercício para rever']].map(([v,l])=>`<option value="${v}" ${ui.revFilterType===v?'selected':''}>${l}</option>`).join('')}</select></div>
+      <div class="ex-review-record-list">${list.length?list.map(i=>compactIssueRow(i)).join(''):'<div class="ex-empty ex-empty-inline">Sem registos para estes filtros.</div>'}</div>
+    </section>`;
+  wrap.querySelector('[data-review-record-new]').addEventListener('click',()=>openUnifiedReviewRecord());
+  $all('[data-review-record-open]',wrap).forEach(b=>b.addEventListener('click',e=>{
+    if(e.target.closest('[data-record-menu]'))return;
+    openUnifiedReviewRecord(b.dataset.reviewRecordOpen);
+  }));
+  $all('[data-review-record-open]',wrap).forEach(b=>b.addEventListener('keydown',e=>{
+    if(e.key==='Enter'||e.key===' '){e.preventDefault();openUnifiedReviewRecord(b.dataset.reviewRecordOpen);}
+  }));
+  $all('[data-review-agenda-tab]',wrap).forEach(b=>b.addEventListener('click',()=>{
+    $all('[data-review-agenda-tab]',wrap).forEach(x=>x.classList.toggle('is-active',x===b));
+    $all('[data-review-agenda-panel]',wrap).forEach(p=>p.hidden=p.dataset.reviewAgendaPanel!==b.dataset.reviewAgendaTab);
+  }));
+  $all('[data-review-topic]',wrap).forEach(b=>b.addEventListener('click',()=>{
+    const t=getTopic(b.dataset.reviewTopic);if(!t)return;
+    const s={id:uid('sess'),disciplinaId:t.disciplinaId,topicId:t.id,data:todayKey(),duracaoMin:20,activity:'revision',concluida:false,createdAt:Date.now(),updatedAt:Date.now()};
+    state.sessions.unshift(s);saveState();openSessionCompletion(s);
+  }));
+  $all('[data-iss-rever]',wrap).forEach(b=>b.addEventListener('click',()=>{
+    const i=getIssue(b.dataset.issRever);if(!i)return;
+    try{window.ReviewSystem?.criarAPartirDeDuvida({id:i.id,disciplina:discLabel(i.disciplinaId),titulo:i.titulo,texto:i.descricao||i.resolucao||''});miniToast('Agendado para revisão.');}catch{}
+  }));
+  $all('[data-iss-del]',wrap).forEach(b=>b.addEventListener('click',()=>{
+    const id=b.dataset.issDel;if(!confirm('Apagar este registo?'))return;
+    marcarApagado('issues',id);state.issues=state.issues.filter(x=>x.id!==id);saveState();
+  }));
+  wrap.querySelector('#ex-review-search')?.addEventListener('input',e=>{ui.revQuery=e.target.value;renderRevisaoCompact();});
+  wrap.querySelector('#ex-review-fdisc')?.addEventListener('change',e=>{ui.revFilterDisc=e.target.value;renderRevisaoCompact();});
+  wrap.querySelector('#ex-review-festado')?.addEventListener('change',e=>{ui.revFilterEstado=e.target.value;renderRevisaoCompact();});
+  wrap.querySelector('#ex-review-ftype')?.addEventListener('change',e=>{ui.revFilterType=e.target.value;renderRevisaoCompact();});
+}
+
 // ---------- Plano de estudo ----------
 function startOfWeek(d){
   const x = new Date(d); const day=(x.getDay()+6)%7; x.setDate(x.getDate()-day); x.setHours(0,0,0,0); return x;
@@ -1435,16 +1702,17 @@ function addDays(d,n){ const x=new Date(d); x.setDate(x.getDate()+n); return x; 
 function renderPlano(){
   const wrap = $('#exames-plano'); if(!wrap) return;
   ensureCurrentPlan();
+  const exam=activeExam();
   const plan = state.activePlan;
-  const dailyPlan = plan?.daily?.items || [];
-  const weeklyPlan = plan?.week || [];
-  const monthPlan = plan?.month || [];
+  const dailyPlan = (plan?.daily?.items || []).filter(x=>!exam || x.disciplinaId===exam.id);
+  const weeklyPlan = (plan?.week || []).map(day=>({...day,items:(day.items||[]).filter(x=>!exam || x.disciplinaId===exam.id),totalMinutes:(day.items||[]).filter(x=>!exam || x.disciplinaId===exam.id).reduce((n,x)=>n+(Number(x.durationMin)||0),0)}));
+  const monthPlan = (plan?.month || []).map(day=>({...day,items:(day.items||[]).filter(x=>!exam || x.disciplinaId===exam.id),totalMinutes:(day.items||[]).filter(x=>!exam || x.disciplinaId===exam.id).reduce((n,x)=>n+(Number(x.durationMin)||0),0)}));
   const prerequisiteAudit = plan?.prerequisiteValidation;
   const prerequisiteWarning = prerequisiteAudit && !prerequisiteAudit.valid
     ? `<div class="ex-empty">Atenção: há relações de pré-requisito inválidas (${prerequisiteAudit.invalid.length}) ou ciclos (${prerequisiteAudit.cycles.length}). Confirma as dependências nos tópicos antes de avançar.</div>` : '';
   const generatedDaily = dailyPlan.map(plannedEntry).join('') || '<div class="ex-empty">Sem recomendações para hoje.</div>';
   const generatedWeek = weeklyPlan.map(day=>`<section class="ex-plan-day"><header><strong>${esc(fmtDate(day.date))}</strong><span>${day.totalMinutes} min</span></header><div>${day.items.length?day.items.map(plannedEntry).join(''):'<span class="ex-muted-sm">Dia livre / reserva</span>'}</div></section>`).join('');
-  const monthSummary = (plan?.monthSummary || []).filter(x=>x.examId!=='disc-geral').map(x=>`<div class="ex-roadmap-subject"><strong>${esc(discLabel(x.examId))}</strong><span>${x.topics} sessões · ${x.minutes} min</span></div>`).join('');
+  const monthSummary = (plan?.monthSummary || []).filter(x=>x.examId!=='disc-geral' && (!exam || x.examId===exam.id)).map(x=>`<div class="ex-roadmap-subject"><strong>${esc(discLabel(x.examId))}</strong><span>${x.topics} sessões · ${x.minutes} min</span></div>`).join('');
   const monthMilestones = Array.from({length:4},(_,i)=>{
     const chunk=monthPlan.slice(Math.floor(i*monthPlan.length/4),Math.floor((i+1)*monthPlan.length/4));
     const count=chunk.flatMap(d=>d.items).length;
@@ -1455,7 +1723,7 @@ function renderPlano(){
   const now = new Date(); const weekStart = addDays(startOfWeek(now), ui.planoWeekOffset*7);
   const weekDays = Array.from({length:7}, (_,i)=>addDays(weekStart,i));
   const weekEnd = addDays(weekStart,6);
-  const sessions = [...state.sessions].sort((a,b)=> (a.data||'').localeCompare(b.data||''));
+  const sessions = [...state.sessions].filter(s=>!exam || s.disciplinaId===exam.id).sort((a,b)=> (a.data||'').localeCompare(b.data||''));
 
   const listHtml = sessions.length ? sessions.map(s=>sessionRow(s)).join('') : '<div class="ex-empty">Sem sessões planeadas. Adiciona uma acima.</div>';
   const weekHtml = `<div class="ex-week-grid">${weekDays.map(d=>{
@@ -1684,13 +1952,14 @@ function renderBadges(){
 
 function renderAnalytics(){
   const wrap=$('#exames-analytics');if(!wrap)return;
-  const topics=allTopicsFlat();const pending=window.ExamEngine?.pendingReviews(engineTopics())||[];
-  const sessions=state.sessions.filter(s=>s.concluida);
-  const practice=state.practice;
+  const exam=activeExam();
+  const topics=activeTopics();const pending=window.ExamEngine?.pendingReviews(activeEngineTopics())||[];
+  const sessions=state.sessions.filter(s=>s.concluida && (!exam || s.disciplinaId===exam.id));
+  const practice=state.practice.filter(p=>!exam || p.disciplinaId===exam.id);
   const totalExercises=practice.reduce((n,p)=>n+(Number(p.count)||0),0);
   const totalCorrect=practice.reduce((n,p)=>n+(Number(p.correct)||0),0);
   const totalMinutes=sessions.reduce((n,s)=>n+(Number(s.duracaoMin)||0),0)+practice.reduce((n,p)=>n+(Number(p.minutes)||0),0);
-  const subjectRows=state.exams.filter(e=>e.id!=='disc-geral').map(e=>{
+  const subjectRows=state.exams.filter(e=>e.id!=='disc-geral' && (!exam || e.id===exam.id)).map(e=>{
     const ts=topics.filter(t=>t.disciplinaId===e.id);const studied=ts.filter(t=>t.estado!=='nao_iniciado').length;const mastery=ts.length?Math.round(ts.reduce((n,t)=>n+(Number(t.masteryPct)||0),0)/ts.length):0;
     const mins=sessions.filter(s=>s.disciplinaId===e.id).reduce((n,s)=>n+(Number(s.duracaoMin)||0),0)+practice.filter(p=>p.disciplinaId===e.id).reduce((n,p)=>n+(Number(p.minutes)||0),0);
     const rows=practice.filter(p=>p.disciplinaId===e.id);const attempts=rows.reduce((n,p)=>n+(Number(p.count)||0),0);const correct=rows.reduce((n,p)=>n+(Number(p.correct)||0),0);
@@ -1711,21 +1980,48 @@ function renderAnalytics(){
     <div class="ex-card"><div class="ex-section-head"><h3>Histórico de sessões</h3><span class="ex-muted-sm">${sessions.length} concluídas</span></div><div class="ex-list">${sessions.slice().sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0)).slice(0,12).map(s=>`<div class="ex-row"><strong>${esc(topicLabel(s.topicId)||'Sessão')}</strong><span class="ex-muted-sm">${esc(discLabel(s.disciplinaId))} · ${esc(fmtDate(s.data))} · ${s.duracaoMin} min · ${esc(s.activity||'study')}</span></div>`).join('')||'<div class="ex-empty">Conclui sessões para começar a ver a evolução.</div>'}</div></div>`;
 }
 
+function renderDuvidasErrosCompact(){
+  const wrap=$('#exames-duvidas-erros');if(!wrap)return;
+  const exam=activeExam();
+  const issues=state.issues.filter(i=>!exam||i.disciplinaId===exam.id);
+  const pendingDoubts=issues.filter(i=>i.tipo==='duvida'&&i.estado!=='resolvido');
+  const unresolvedErrors=issues.filter(i=>['erro_teste','erro_exame','exercicio_dificil'].includes(i.tipo)&&i.estado!=='resolvido');
+  const {falhasPorTopico}=ondeEstouAFalhar();
+  const scopedFalhas=falhasPorTopico.filter(x=>!exam||x.label.startsWith(discLabel(exam.id))).slice(0,6);
+  const history=state.reviews.filter(r=>!exam||r.disciplinaId===exam.id).slice().sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).slice(0,14);
+  const total=history.length;
+  const average=total?Math.round(history.reduce((n,r)=>n+(Number(r.masteryPct)||0),0)/total):0;
+  wrap.innerHTML=`<section class="ex-review-analysis">
+    <header><div><span class="ex-eyebrow">ANÁLISE</span><h3>Onde estou a falhar?</h3></div>${total?`<span class="ex-review-analysis-evolution">${average}% domínio médio</span>`:''}</header>
+    <div class="ex-review-analysis-grid">
+      <div><span>Tópicos com mais dificuldades</span>${scopedFalhas.length?`<ul>${scopedFalhas.map(x=>`<li><strong>${esc(x.label.split(' · ').pop()||x.label)}</strong><b>${x.count}</b></li>`).join('')}</ul>`:'<p class="ex-empty">Sem dificuldades registadas.</p>'}</div>
+      <div><span>Erros por corrigir</span>${unresolvedErrors.length?`<ul>${unresolvedErrors.slice(0,6).map(i=>`<li><strong>${esc(i.titulo)}</strong><b>${esc(issueStatusLabel(i.estado))}</b></li>`).join('')}</ul>`:'<p class="ex-empty">Sem erros por corrigir.</p>'}</div>
+      <div><span>Dúvidas pendentes</span>${pendingDoubts.length?`<ul>${pendingDoubts.slice(0,6).map(i=>`<li><strong>${esc(i.titulo)}</strong><b>${esc(issueStatusLabel(i.estado))}</b></li>`).join('')}</ul>`:'<p class="ex-empty">Sem dúvidas pendentes.</p>'}</div>
+    </div>
+    ${total?`<div class="ex-review-evolution"><span>Evolução das revisões</span><div class="ex-review-evolution-bars">${history.slice().reverse().slice(-10).map(r=>`<i title="${esc(fmtDate(r.date))}: ${Number(r.masteryPct)||0}%"><b style="height:${clamp(Number(r.masteryPct)||0,4,100)}%"></b></i>`).join('')}</div></div>`:''}
+  </section>`;
+}
+
 function renderAll(){
   if(!document.getElementById('view-exames')) return;
+  renderExamSelector();
   renderOverview();
   renderPlano();
   renderTopics();
   renderMateriais();
-  renderRevisao();
-  renderDuvidasErros();
+  renderRevisaoCompact();
+  renderDuvidasErrosCompact();
   renderPractice();
   renderAnalytics();
   renderBadges();
 }
 
 function lerTabGuardada(){
-  try { const v=localStorage.getItem(EXAME_TAB_KEY); return TABS.includes(v)?v:'overview'; } catch { return 'overview'; }
+  try {
+    const v=localStorage.getItem(EXAME_TAB_KEY);
+    const aliases={syllabus:'contents',revisions:'review',practice:'plan',analytics:'overview'};
+    return TABS.includes(v)?v:(TABS.includes(aliases[v])?aliases[v]:'overview');
+  } catch { return 'overview'; }
 }
 
 let ouvinteSyncRegistado = false;
@@ -1737,6 +2033,10 @@ function ligar(){
   }
   const storedRaw=localStorage.getItem(STORE_KEY);
   state = mergeCatalogState(loadState());
+  try {
+    const savedExam=localStorage.getItem('study-journal-exames-current-exam');
+    if(savedExam) ui.activeExamId=savedExam;
+  } catch {}
   if (storedRaw !== JSON.stringify(state)) exWrite(STORE_KEY,state);
   if (!state.activePlan || state.activePlan.today !== todayKey()) {
     state.activePlan = window.ExamEngine?.generate(engineTopics(),state.exams,state.settings,todayKey()) || null;

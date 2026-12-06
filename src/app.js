@@ -1769,6 +1769,72 @@ function formatSessionClock(total) {
     return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
+function renderFullFocusMode() {
+    const overlay = document.getElementById('full-focus-overlay');
+    if (!overlay) return;
+
+    const timeEl = document.getElementById('full-focus-time');
+    const subjectEl = document.getElementById('full-focus-subject');
+    const goalEl = document.getElementById('full-focus-goal');
+    const statusEl = document.getElementById('full-focus-status');
+    const toggleText = document.getElementById('full-focus-toggle-text');
+    const toggleIcon = document.getElementById('full-focus-toggle-icon');
+    const progressFill = document.getElementById('full-focus-progress-fill');
+
+    if (timeEl) timeEl.textContent = formatSessionClock(sessionTimer.remaining);
+    if (subjectEl) subjectEl.textContent = sessionTimer.subject;
+    if (statusEl) statusEl.textContent = sessionTimer.running ? 'Em foco' : 'Pausado';
+    if (toggleText) toggleText.textContent = sessionTimer.running ? 'Pausar' : 'Retomar';
+    if (toggleIcon) toggleIcon.setAttribute('href', sessionTimer.running ? '#i-pause' : '#i-play');
+
+    let goal = '';
+    try {
+        goal = document.getElementById('session-goal')?.value
+            || document.getElementById('estudar-goal')?.value
+            || read('study-journal-session-goal', '');
+    } catch { goal = ''; }
+    if (goalEl) {
+        goalEl.textContent = String(goal || '').trim();
+        goalEl.hidden = !goal;
+    }
+
+    const full = sessionTimer.minutes * 60;
+    const elapsed = Math.max(0, full - Math.max(0, sessionTimer.remaining));
+    if (progressFill) progressFill.style.width = `${full > 0 ? Math.min(100, (elapsed / full) * 100) : 0}%`;
+}
+
+function enterFullFocusMode() {
+    const overlay = document.getElementById('full-focus-overlay');
+    if (!overlay) return;
+    overlay.hidden = false;
+    document.body.classList.add('sj-full-focus');
+    renderFullFocusMode();
+}
+
+function exitFullFocusMode() {
+    const overlay = document.getElementById('full-focus-overlay');
+    if (overlay) overlay.hidden = true;
+    document.body.classList.remove('sj-full-focus');
+    if (document.fullscreenElement) {
+        try { document.exitFullscreen(); } catch { /* segue */ }
+    }
+}
+
+function resetFullFocusSession() {
+    const wasRunning = sessionTimer.running;
+    if (sessionTimer.running) stopSessionTimer();
+    const guardados = creditarTempoParcial(sessionTimer.subject);
+    if (guardados > 0) {
+        toast(`${guardados} min guardados antes do reinício.`, 'info');
+        atualizarVistasAposSessao();
+    }
+    sessionTimer.remaining = sessionTimer.minutes * 60;
+    sessionTimer.creditedSec = 0;
+    renderSessionTimer();
+    renderEstudarView();
+    if (wasRunning) startSessionTimer();
+}
+
 /* Os dois seletores de disciplina (Painel e Estudar) partilham o mesmo
    sessionTimer — mantê-los sincronizados para a escolha num lado não
    parecer perdida no outro. */
@@ -1793,6 +1859,7 @@ function renderSessionTimer() {
     if (!timeEl) return;
 
     timeEl.textContent = formatSessionClock(sessionTimer.remaining);
+    renderFullFocusMode();
 
     if (sessionTimer.running) {
         startBtn.classList.add('hidden');
@@ -2071,6 +2138,7 @@ function setSessionSubject(subject) {
 function renderEstudarView() {
     // Sync subject selectors (Painel + Estudar) with session timer
     sincronizarSeletoresDisciplina();
+    renderFullFocusMode();
 
     // Render timer
     const timerEl = document.getElementById('estudar-timer');
@@ -4031,6 +4099,23 @@ function bind() {
         });
     });
 
+    document.getElementById('full-focus-enter')?.addEventListener('click', enterFullFocusMode);
+    document.getElementById('full-focus-exit')?.addEventListener('click', exitFullFocusMode);
+    document.getElementById('full-focus-toggle')?.addEventListener('click', toggleSessionTimer);
+    document.getElementById('full-focus-reset')?.addEventListener('click', resetFullFocusSession);
+    document.getElementById('full-focus-fullscreen')?.addEventListener('click', () => {
+        try {
+            if (document.fullscreenElement) document.exitFullscreen();
+            else document.documentElement.requestFullscreen?.();
+        } catch { /* o browser pode impedir ecrã inteiro */ }
+    });
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && document.getElementById('full-focus-overlay') &&
+            !document.getElementById('full-focus-overlay').hidden) {
+            exitFullFocusMode();
+        }
+    });
+
     // Objetivo da sessão: guardado e partilhado entre Painel e Concentração
     const goalInputs = ['session-goal', 'estudar-goal']
         .map((id) => document.getElementById(id))
@@ -4047,6 +4132,7 @@ function bind() {
                 goalInputs.forEach((outro) => {
                     if (outro !== input && outro.value !== input.value) outro.value = input.value;
                 });
+                renderFullFocusMode();
             });
         });
     }

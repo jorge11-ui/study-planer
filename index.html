@@ -15,9 +15,9 @@
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 5.5A1.5 1.5 0 0 1 5.5 4H10a2 2 0 0 1 2 2 2 2 0 0 1 2-2h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14a2 2 0 0 0-2 2 2 2 0 0 0-2-2H5.5A1.5 1.5 0 0 1 4 18.5z' fill='%23a24f36'/%3E%3C/svg%3E">
-    <link rel="stylesheet" href="app.css?v=7">
-    <link rel="stylesheet" href="layout.css?v=12">
-    <link rel="stylesheet" href="design.css?v=6">
+    <link rel="stylesheet" href="app.css?v=8">
+    <link rel="stylesheet" href="layout.css?v=13">
+    <link rel="stylesheet" href="design.css?v=20">
     <link rel="stylesheet" href="vendor/katex/katex.min.css">
 </head>
 <body class="min-h-screen bg-canvas font-sans text-fg antialiased">
@@ -959,6 +959,10 @@
                 </div>
                 <div class="sj-actions">
                     <span class="chip" id="focus-session-count">Hoje: 0 sessões</span>
+                    <button id="full-focus-enter" type="button" class="btn-soft" aria-label="Abrir Full Focus Mode" title="Full Focus Mode">
+                        <svg class="icon h-4 w-4"><use href="#i-expand"/></svg>
+                        <span>Focus Mode</span>
+                    </button>
                 </div>
             </header>
 
@@ -1037,6 +1041,39 @@
             </div>
         </section>
 
+        <div id="full-focus-overlay" class="full-focus-overlay" hidden aria-label="Full Focus Mode">
+            <div class="full-focus-top">
+                <span id="full-focus-status" class="full-focus-status">Em foco</span>
+                <button id="full-focus-fullscreen" type="button" class="full-focus-icon" aria-label="Ecrã inteiro" title="Ecrã inteiro">
+                    <svg class="icon"><use href="#i-expand"/></svg>
+                </button>
+            </div>
+
+            <main class="full-focus-center">
+                <p id="full-focus-subject" class="full-focus-subject">Matemática A</p>
+                <div id="full-focus-time" class="full-focus-time" aria-live="polite">25:00</div>
+                <p id="full-focus-goal" class="full-focus-goal"></p>
+                <div class="full-focus-progress" aria-hidden="true">
+                    <span id="full-focus-progress-fill"></span>
+                </div>
+            </main>
+
+            <div class="full-focus-controls" role="group" aria-label="Controles da sessão">
+                <button id="full-focus-toggle" type="button" class="full-focus-control" aria-label="Pausar ou retomar">
+                    <svg id="full-focus-toggle-icon" class="icon"><use href="#i-pause"/></svg>
+                    <span id="full-focus-toggle-text">Pausar</span>
+                </button>
+                <button id="full-focus-reset" type="button" class="full-focus-control" aria-label="Reiniciar sessão">
+                    <svg class="icon"><use href="#i-reset"/></svg>
+                    <span>Reiniciar</span>
+                </button>
+                <button id="full-focus-exit" type="button" class="full-focus-control" aria-label="Sair do Full Focus Mode">
+                    <svg class="icon"><use href="#i-collapse"/></svg>
+                    <span>Sair</span>
+                </button>
+            </div>
+        </div>
+
         <!-- ══ Vista: PDFs ══ -->
         <section id="view-pdfs" data-panel="pdfs" hidden
             class="flex flex-col gap-4 glass rounded-2xl border border-line bg-surface p-6 shadow-card">
@@ -1078,51 +1115,73 @@
         <!-- ══ Vista: Caderno ══ -->
         <section id="view-caderno" data-panel="caderno" hidden
             class="flex flex-col gap-4 glass rounded-2xl border border-line bg-surface p-6 shadow-card">
-            <header class="flex flex-wrap items-center justify-between gap-2.5">
-                <div class="flex items-center gap-2.5">
-                    <svg class="icon h-5 w-5 text-brand-light"><use href="#i-camera"/></svg>
-                    <h2 class="text-base font-semibold">Caderno</h2>
-                    <span id="caderno-count" class="text-xs text-faint"></span>
+            <header class="caderno-head">
+                <div>
+                    <p class="caderno-kicker">Digitalização</p>
+                    <h2>Caderno Digital</h2>
+                    <div class="caderno-counts">
+                        <span id="caderno-count">0 fotografias</span>
+                        <span id="caderno-disc-count">0 disciplinas</span>
+                    </div>
                 </div>
-                <button id="caderno-add" type="button" class="btn-soft ml-auto inline-flex items-center gap-1.5">
-                    <svg class="icon h-3.5 w-3.5"><use href="#i-plus"/></svg>
-                    <span>Fotografar</span>
-                </button>
+                <details id="caderno-add-menu" class="caderno-add-menu">
+                    <summary id="caderno-add" class="btn-primary caderno-primary" title="Adicionar fotografia">
+                        <svg class="icon h-3.5 w-3.5"><use href="#i-plus"/></svg>
+                        <span>Adicionar</span>
+                        <svg class="icon caderno-add-chevron"><use href="#i-chevron-down"/></svg>
+                    </summary>
+                    <div class="caderno-add-options">
+                        <button type="button" id="caderno-camera-open">
+                            <svg class="icon"><use href="#i-camera"/></svg>
+                            <span>Tirar fotografia</span>
+                        </button>
+                        <button type="button" id="caderno-gallery-open">
+                            <svg class="icon"><use href="#i-layers"/></svg>
+                            <span>Escolher da galeria</span>
+                        </button>
+                    </div>
+                </details>
             </header>
 
-            <p class="text-xs leading-relaxed text-muted">
-                Fotos das páginas do teu caderno, ligadas ao dia e à disciplina.
-                Viajam entre aparelhos como os PDFs.
-            </p>
-
-            <div class="flex flex-col gap-3">
-                <div class="flex flex-wrap items-center gap-2">
-                    <label class="text-[11px] font-medium text-muted" for="caderno-disciplina">Disciplina</label>
-                    <select id="caderno-disciplina" class="field w-full sm:w-auto text-sm">
-                        <option>Geral</option>
-                        <option>Matemática A</option>
-                        <option>FQA</option>
-                        <option>Biologia</option>
-                        <option>Português</option>
-                        <option>Aplicações Informáticas (A.I.)</option>
-                        <option>Hobbies</option>
-                    </select>
-                    <label class="text-[11px] font-medium text-muted" for="caderno-dia">Dia</label>
-                    <input id="caderno-dia" type="date" class="field w-full sm:w-auto text-sm [color-scheme:dark]">
-                    <input id="caderno-ficheiro" type="file" accept="image/*" multiple class="hidden">
+            <div class="caderno-toolbar">
+                <label class="caderno-search">
+                    <svg class="icon"><use href="#i-search"/></svg>
+                    <input id="caderno-search" type="search" placeholder="Pesquisar fotografias…" autocomplete="off">
+                </label>
+                <select id="caderno-disciplina" class="caderno-filter" aria-label="Filtrar por disciplina">
+                    <option value="todas">Todas as disciplinas</option>
+                    <option>Geral</option>
+                    <option>Matemática A</option>
+                    <option>FQA</option>
+                    <option>Biologia</option>
+                    <option>Português</option>
+                    <option>Aplicações Informáticas (A.I.)</option>
+                    <option>Hobbies</option>
+                </select>
+                <input id="caderno-dia" type="date" class="caderno-filter" aria-label="Filtrar por data">
+                <div class="caderno-view-toggle" role="group" aria-label="Vista da biblioteca">
+                    <button type="button" data-caderno-view="grid" class="is-active" aria-pressed="true" title="Vista em grelha" aria-label="Vista em grelha">
+                        <svg class="icon"><use href="#i-panel"/></svg>
+                    </button>
+                    <button type="button" data-caderno-view="list" aria-pressed="false" title="Vista em lista" aria-label="Vista em lista">
+                        <svg class="icon"><use href="#i-list"/></svg>
+                    </button>
                 </div>
-                <div id="caderno-filters" class="flex flex-wrap items-center gap-2" role="group" aria-label="Filtrar por disciplina"></div>
-                <div id="caderno-stats" class="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-faint" aria-live="polite"></div>
-                <p id="caderno-status" class="text-[11px] text-faint" role="status" aria-live="polite"></p>
+                <input id="caderno-camera" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" class="hidden">
+                <input id="caderno-ficheiro" type="file" accept="image/jpeg,image/png,image/webp" multiple class="hidden">
             </div>
+            <div id="caderno-filters" class="caderno-hidden-filters" hidden></div>
+            <div id="caderno-stats" class="caderno-stats" aria-live="polite"></div>
+            <p id="caderno-status" class="caderno-status" role="status" aria-live="polite"></p>
 
             <p id="caderno-empty" hidden
-                class="rounded-xl border border-line-soft bg-surface-2 p-6 text-center text-xs leading-relaxed text-muted">
-                Ainda não há fotos. Usa <strong class="text-fg">Fotografar</strong> para tirar foto
-                a uma página do caderno (no telemóvel abre a câmara).
+                class="caderno-empty">
+                <svg class="icon"><use href="#i-camera"/></svg>
+                <strong>Nenhuma fotografia</strong>
+                <span>Fotografa ou importa uma página para começar.</span>
             </p>
 
-            <ul id="caderno-grid" class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"></ul>
+            <ul id="caderno-grid" class="caderno-grid"></ul>
         </section>
 
         <!-- ══ Vista: Whiteboard ══ -->
@@ -1271,6 +1330,112 @@
             </div>
             <p class="text-[10px] leading-relaxed text-faint">Atalhos: V selecionar · H mover · P lápis · R retângulo · C elipse · A seta · T texto · E apagar · Ctrl+D duplicar · Ctrl+Z desfazer</p>
         </section>
+
+        <dialog id="caderno-editor" class="caderno-editor" aria-label="Editor de fotografia">
+            <div class="caderno-editor-shell">
+                <header class="caderno-editor-head">
+                    <div>
+                        <span class="caderno-kicker">Scanner</span>
+                        <strong>Editar fotografia</strong>
+                    </div>
+                    <div class="caderno-editor-actions">
+                        <button type="button" id="caderno-editor-undo" class="icon-btn" title="Desfazer" aria-label="Desfazer">
+                            <svg class="icon"><use href="#i-reset"/></svg>
+                        </button>
+                        <button type="button" id="caderno-editor-redo" class="icon-btn" title="Refazer" aria-label="Refazer">
+                            <svg class="icon"><use href="#i-refresh"/></svg>
+                        </button>
+                        <button type="button" id="caderno-editor-close" class="icon-btn" title="Fechar" aria-label="Fechar">
+                            <svg class="icon"><use href="#i-x"/></svg>
+                        </button>
+                    </div>
+                </header>
+
+                <div class="caderno-editor-body">
+                    <aside class="caderno-editor-tools" aria-label="Ferramentas">
+                        <button type="button" data-caderno-tool="crop" class="is-active" title="Recortar" aria-label="Recortar">
+                            <svg class="icon"><use href="#i-expand"/></svg><span>Recortar</span>
+                        </button>
+                        <button type="button" data-caderno-tool="draw" title="Desenhar" aria-label="Desenhar">
+                            <svg class="icon"><use href="#i-pencil"/></svg><span>Desenhar</span>
+                        </button>
+                        <button type="button" data-caderno-tool="highlight" title="Destacar" aria-label="Destacar">
+                            <svg class="icon"><use href="#i-star"/></svg><span>Destacar</span>
+                        </button>
+                        <button type="button" data-caderno-tool="text" title="Nota" aria-label="Adicionar nota">
+                            <svg class="icon"><use href="#i-file-text"/></svg><span>Nota</span>
+                        </button>
+                    </aside>
+
+                    <main class="caderno-editor-canvas-wrap">
+                        <div class="caderno-editor-canvas">
+                            <canvas id="caderno-editor-canvas"></canvas>
+                        </div>
+                        <div class="caderno-editor-zoom">
+                            <button type="button" id="caderno-editor-zoom-out" class="icon-btn" title="Diminuir zoom" aria-label="Diminuir zoom">
+                                <svg class="icon"><use href="#i-collapse"/></svg>
+                            </button>
+                            <span id="caderno-editor-zoom-label">100%</span>
+                            <button type="button" id="caderno-editor-zoom-in" class="icon-btn" title="Aumentar zoom" aria-label="Aumentar zoom">
+                                <svg class="icon"><use href="#i-expand"/></svg>
+                            </button>
+                        </div>
+                    </main>
+
+                    <aside class="caderno-editor-properties">
+                        <section>
+                            <h3>Orientação</h3>
+                            <div class="caderno-editor-property-row">
+                                <button type="button" id="caderno-editor-left" class="btn-soft" title="Rodar 90° à esquerda">Esq.</button>
+                                <button type="button" id="caderno-editor-right" class="btn-soft" title="Rodar 90° à direita">Dir.</button>
+                            </div>
+                        </section>
+                        <section>
+                            <h3>Ajustes</h3>
+                            <label>Brilho <input id="caderno-editor-brightness" type="range" min="50" max="150" value="100"></label>
+                            <label>Contraste <input id="caderno-editor-contrast" type="range" min="50" max="150" value="100"></label>
+                            <label>Saturação <input id="caderno-editor-saturation" type="range" min="0" max="200" value="100"></label>
+                        </section>
+                        <section>
+                            <h3>Modo</h3>
+                            <div class="caderno-editor-property-row caderno-editor-modes">
+                                <button type="button" data-caderno-mode="original" class="is-active">Original</button>
+                                <button type="button" data-caderno-mode="document">Documento</button>
+                                <button type="button" data-caderno-mode="mono">Preto e branco</button>
+                            </div>
+                        </section>
+                        <button type="button" id="caderno-editor-reset" class="btn-soft caderno-editor-reset">
+                            <svg class="icon"><use href="#i-reset"/></svg>
+                            Repor original
+                        </button>
+                    </aside>
+                </div>
+
+                <footer class="caderno-editor-save">
+                    <div class="caderno-save-fields">
+                        <input id="caderno-editor-title" type="text" placeholder="Título opcional">
+                        <select id="caderno-editor-disciplina" aria-label="Disciplina">
+                            <option>Geral</option>
+                            <option>Matemática A</option>
+                            <option>FQA</option>
+                            <option>Biologia</option>
+                            <option>Português</option>
+                            <option>Aplicações Informáticas (A.I.)</option>
+                            <option>Hobbies</option>
+                        </select>
+                        <input id="caderno-editor-date" type="date" aria-label="Data">
+                        <input id="caderno-editor-observations" type="text" placeholder="Observações">
+                    </div>
+                    <div class="caderno-editor-footer-actions">
+                        <button type="button" id="caderno-editor-cancel" class="btn-soft">Cancelar</button>
+                        <button type="button" id="caderno-editor-save" class="btn-primary">
+                            <svg class="icon"><use href="#i-check"/></svg>
+                            Guardar
+                        </button>
+                    </div>
+                </footer>
+            </div>
+        </dialog>
 
         <!-- Dialogo do visualizador de fotos -->
         <dialog id="caderno-viewer"
@@ -1537,34 +1702,34 @@
 
         <!-- ══ Vista: Exames Nacionais (Study Center) ══ -->
         <section id="view-exames" data-panel="exames" hidden class="ex-shell flex flex-col gap-4 rounded-2xl border p-4 sm:p-5">
-            <nav class="ex-tabs-nav" role="tablist" aria-label="Secções de Exames Nacionais">
-                <button type="button" data-exame-tab="overview" role="tab" aria-selected="true" class="ex-tab">Overview</button>
-                <button type="button" data-exame-tab="syllabus" role="tab" aria-selected="false" class="ex-tab">Syllabus <span data-exame-badge="syllabus" class="ex-badge-count" hidden></span></button>
-                <button type="button" data-exame-tab="plan" role="tab" aria-selected="false" class="ex-tab">Study Plan <span data-exame-badge="plan" class="ex-badge-count" hidden></span></button>
-                <button type="button" data-exame-tab="revisions" role="tab" aria-selected="false" class="ex-tab">Revisions <span data-exame-badge="revisions" class="ex-badge-count" hidden></span></button>
-                <button type="button" data-exame-tab="practice" role="tab" aria-selected="false" class="ex-tab">Practice</button>
-                <button type="button" data-exame-tab="analytics" role="tab" aria-selected="false" class="ex-tab">Analytics</button>
-            </nav>
+            <header class="ex-workspace-head">
+                <nav class="ex-tabs-nav" role="tablist" aria-label="Secções de Exames Nacionais">
+                    <button type="button" data-exame-tab="overview" role="tab" aria-selected="true" class="ex-tab">Visão geral</button>
+                    <button type="button" data-exame-tab="plan" role="tab" aria-selected="false" class="ex-tab">Plano</button>
+                    <button type="button" data-exame-tab="contents" role="tab" aria-selected="false" class="ex-tab">Conteúdos</button>
+                    <button type="button" data-exame-tab="review" role="tab" aria-selected="false" class="ex-tab">Revisão</button>
+                </nav>
+                <label class="ex-exam-selector">
+                    <span>Exame</span>
+                    <select id="ex-current-exam" class="ex-input" aria-label="Selecionar exame"></select>
+                </label>
+            </header>
 
             <div id="exames-panel-visao" data-exame-panel="overview" role="tabpanel" class="ex-panel">
                 <div id="exames-overview" class="ex-stack"></div>
+                <div id="exames-analytics" class="ex-stack"></div>
             </div>
             <div id="exames-panel-plano" data-exame-panel="plan" role="tabpanel" class="ex-panel" hidden>
                 <div id="exames-plano" class="ex-stack"></div>
-            </div>
-            <div id="exames-panel-topicos" data-exame-panel="syllabus" role="tabpanel" class="ex-panel" hidden>
-                <div id="exames-topicos" class="ex-stack"></div>
-            </div>
-            <div id="exames-panel-revisao" data-exame-panel="revisions" role="tabpanel" class="ex-panel" hidden>
-                <div id="exames-revisao" class="ex-stack"></div>
-            </div>
-            <div id="exames-panel-pratica" data-exame-panel="practice" role="tabpanel" class="ex-panel" hidden>
                 <div id="exames-pratica-controls" class="ex-stack"></div>
                 <div id="exames-materiais" class="ex-stack"></div>
-                <div id="exames-duvidas-erros" class="ex-stack"></div>
             </div>
-            <div id="exames-panel-analytics" data-exame-panel="analytics" role="tabpanel" class="ex-panel" hidden>
-                <div id="exames-analytics" class="ex-stack"></div>
+            <div id="exames-panel-conteudos" data-exame-panel="contents" role="tabpanel" class="ex-panel" hidden>
+                <div id="exames-topicos" class="ex-stack"></div>
+            </div>
+            <div id="exames-panel-revisao" data-exame-panel="review" role="tabpanel" class="ex-panel" hidden>
+                <div id="exames-revisao" class="ex-stack"></div>
+                <div id="exames-duvidas-erros" class="ex-stack"></div>
             </div>
         </section>
 
@@ -1939,14 +2104,10 @@
             <h3 id="pdf-viewer-title" class="min-w-0 flex-1 truncate text-sm font-semibold">PDF</h3>
             <span class="hidden shrink-0 text-[10px] text-faint sm:inline">F ecrã inteiro · Esc fecha</span>
             <a id="pdf-viewer-link" href="#" target="_blank" rel="noopener"
-                class="btn-soft inline-flex shrink-0 items-center gap-1.5" title="Abrir no navegador">
+                class="btn-soft hidden items-center gap-1.5 sm:inline-flex">
                 <svg class="icon h-3.5 w-3.5"><use href="#i-external"/></svg>
-                <span class="hidden sm:inline">Abrir no navegador</span>
+                <span>Abrir noutro separador</span>
             </a>
-            <button id="pdf-viewer-download" type="button" class="icon-btn" title="Descarregar"
-                aria-label="Descarregar PDF">
-                <svg class="icon h-4 w-4"><use href="#i-download"/></svg>
-            </button>
             <button id="pdf-viewer-full" type="button" class="icon-btn" title="Ecrã inteiro (F)"
                 aria-label="Ecrã inteiro" aria-pressed="false">
                 <svg class="icon h-4 w-4"><use href="#i-expand"/></svg>
@@ -2049,16 +2210,16 @@
             pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
         }
     </script>
-    <script src="src/pdfs.js?v=12"></script>
+    <script src="src/pdfs.js?v=11"></script>
     <script src="src/study-workspace.js?v=11"></script>
     <script src="src/notas.js?v=10"></script>
-    <script src="src/caderno.js?v=11"></script>
+    <script src="src/caderno.js?v=14"></script>
     <script src="src/exam-engine.js?v=4"></script>
     <script>window.__examCatalogReady = fetch('data/static/exams.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).catch(() => null);</script>
-    <script src="src/exames.js?v=14"></script>
+    <script src="src/exames.js?v=19"></script>
     <script src="src/weekly-review.js?v=1"></script>
     <script src="src/dashboard.js?v=10"></script>
     <script src="src/revisao.js?v=10"></script>
-    <script src="src/app.js?v=18"></script>
+    <script src="src/app.js?v=19"></script>
 </body>
 </html>

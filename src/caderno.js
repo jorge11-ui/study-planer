@@ -18,6 +18,10 @@ window.Caderno = (() => {
     let filtroDisciplina = 'todas';
     let urls = new Map();
     let metadataBootstrapDone = false;
+    let filtroPesquisa = '';
+    let filtroData = '';
+    let vistaCaderno = 'grid';
+    let editorState = null;
 
     /* ── IndexedDB ──────────────────────────────────── */
 
@@ -218,6 +222,9 @@ window.Caderno = (() => {
             disciplina: String(bruta.disciplina || 'Geral').trim() || 'Geral',
             data,
             tamanho: Number(bruta.tamanho) || 0,
+            observacoes: typeof bruta.observacoes === 'string' ? bruta.observacoes : '',
+            topico: typeof bruta.topico === 'string' ? bruta.topico : '',
+            originalId: typeof bruta.originalId === 'string' ? bruta.originalId : '',
             transcricao: typeof bruta.transcricao === 'string' ? bruta.transcricao : '',
             transcritoEm: Number(bruta.transcritoEm) || 0,
             transcritoPor: typeof bruta.transcritoPor === 'string' ? bruta.transcritoPor : '',
@@ -255,6 +262,238 @@ window.Caderno = (() => {
             if (url.startsWith('blob:')) URL.revokeObjectURL(url);
         }
         urls = new Map();
+    }
+
+    function carregarImagemBlob(blob) {
+        return new Promise((resolve, reject) => {
+            const url = URL.createObjectURL(blob);
+            const img = new Image();
+            img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+            img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('imagem')); };
+            img.src = url;
+        });
+    }
+
+    function canvasParaBlob(canvas, quality = 0.92) {
+        return new Promise((resolve, reject) => {
+            canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('canvas')), 'image/jpeg', quality);
+        });
+    }
+
+    function snapshotEditorCanvas() {
+        if (!editorState) return;
+        const canvas = document.getElementById('caderno-editor-canvas');
+        if (!canvas) return;
+        editorState.history = editorState.history.slice(0, editorState.historyIndex + 1);
+        editorState.history.push(canvas.toDataURL('image/jpeg', 0.92));
+        if (editorState.history.length > 20) editorState.history.shift();
+        else editorState.historyIndex += 1;
+        editorState.historyIndex = editorState.history.length - 1;
+    }
+
+    function restaurarSnapshot(snapshot) {
+        const canvas = document.getElementById('caderno-editor-canvas');
+        if (!canvas) return;
+        const img = new Image();
+        img.onload = () => {
+            canvas.width = img.naturalWidth;
+            canvas.height = img.naturalHeight;
+            canvas.getContext('2d').drawImage(img, 0, 0);
+        };
+        img.src = snapshot;
+    }
+
+    function editorUndo() {
+        if (!editorState || editorState.historyIndex <= 0) return;
+        editorState.historyIndex -= 1;
+        restaurarSnapshot(editorState.history[editorState.historyIndex]);
+    }
+
+    function editorRedo() {
+        if (!editorState || editorState.historyIndex >= editorState.history.length - 1) return;
+        editorState.historyIndex += 1;
+        restaurarSnapshot(editorState.history[editorState.historyIndex]);
+    }
+
+    function aplicarAjustes() {
+        if (!editorState) return;
+        const canvas = document.getElementById('caderno-editor-canvas');
+        if (!canvas || !editorState.originalCanvas) return;
+        const ctx = canvas.getContext('2d');
+        const original = editorState.originalCanvas;
+        canvas.width = original.width;
+        canvas.height = original.height;
+        const brilho = document.getElementById('caderno-editor-brightness')?.value || 100;
+        const contraste = document.getElementById('caderno-editor-contrast')?.value || 100;
+        const saturacao = document.getElementById('caderno-editor-saturation')?.value || 100;
+        const mode = editorState.mode || 'original';
+        ctx.filter = `brightness(${brilho}%) contrast(${contraste}%) saturate(${saturacao}%)`;
+        ctx.drawImage(original, 0, 0);
+        ctx.filter = 'none';
+        if (mode === 'document') {
+            const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            for (let i = 0; i < image.data.length; i += 4) {
+                const gray = image.data[i] * 0.299 + image.data[i + 1] * 0.587 + image.data[i + 2] * 0.114;
+                const boosted = gray > 165 ? 255 : gray < 70 ? 0 : 128 + (gray - 128) * 1.35;
+                image.data[i] = image.data[i + 1] = image.data[i + 2] = Math.max(0, Math.min(255, boosted));
+            }
+            ctx.putImageData(image, 0, 0);
+        } else if (mode === 'mono') {
+            const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            for (let i = 0; i < image.data.length; i += 4) {
+                const gray = image.data[i] * 0.299 + image.data[i + 1] * 0.587 + image.data[i + 2] * 0.114;
+                image.data[i] = image.data[i + 1] = image.data[i + 2] = gray;
+            }
+            ctx.putImageData(image, 0, 0);
+        }
+    }
+
+    function rodarCanvasCanvas(direita) {
+        if (!editorState) return;
+        const canvas = document.getElementById('caderno-editor-canvas');
+        if (!canvas) return;
+        const source = document.createElement('canvas');
+        source.width = canvas.width;
+        source.height = canvas.height;
+        source.getContext('2d').drawImage(canvas, 0, 0);
+        canvas.width = source.height;
+        canvas.height = source.width;
+        const ctx = canvas.getContext('2d');
+        ctx.translate(direita ? canvas.width : 0, direita ? 0 : canvas.height);
+        ctx.rotate(direita ? Math.PI / 2 : -Math.PI / 2);
+        ctx.drawImage(source, 0, 0);
+        const adjusted = document.createElement('canvas');
+        adjusted.width = canvas.width;
+        adjusted.height = canvas.height;
+        adjusted.getContext('2d').drawImage(canvas, 0, 0);
+        snapshotEditorCanvas();
+    }
+
+    async function abrirEditorBlob(blob, options = {}) {
+        const dlg = document.getElementById('caderno-editor');
+        const canvas = document.getElementById('caderno-editor-canvas');
+        if (!dlg || !canvas) return;
+        try {
+            const img = await carregarImagemBlob(blob);
+            const maxSide = 1800;
+            const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+            canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+            canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+            const original = document.createElement('canvas');
+            original.width = canvas.width;
+            original.height = canvas.height;
+            original.getContext('2d').drawImage(canvas, 0, 0);
+
+            editorState = {
+                existing: options.foto || null,
+                originalBlob: blob,
+                originalCanvas: original,
+                mode: 'original',
+                zoom: 1,
+                history: [canvas.toDataURL('image/jpeg', 0.92)],
+                historyIndex: 0,
+                drawing: false,
+                tool: 'crop',
+            };
+
+            document.getElementById('caderno-editor-title').value = options.foto?.titulo || '';
+            document.getElementById('caderno-editor-disciplina').value = options.foto?.disciplina || options.disciplina || 'Geral';
+            document.getElementById('caderno-editor-date').value = options.foto?.dia || options.dia || hojeISO();
+            document.getElementById('caderno-editor-observations').value = options.foto?.observacoes || '';
+            document.getElementById('caderno-editor-brightness').value = 100;
+            document.getElementById('caderno-editor-contrast').value = 100;
+            document.getElementById('caderno-editor-saturation').value = 100;
+            document.getElementById('caderno-editor-zoom-label').textContent = '100%';
+            dlg.showModal();
+        } catch {
+            toast('Não foi possível abrir o editor.', 'error');
+        }
+    }
+
+    async function abrirEditorFicheiro(file) {
+        if (!file) return;
+        const valid = file.type === 'image/jpeg' || file.type === 'image/png' || file.type === 'image/webp';
+        if (!valid) {
+            toast('Formato não suportado. Usa JPEG, PNG ou WebP.', 'warn');
+            return;
+        }
+        await abrirEditorBlob(file, {
+            dia: document.getElementById('caderno-dia')?.value || hojeISO(),
+            disciplina: document.getElementById('caderno-disciplina')?.value || 'Geral',
+        });
+    }
+
+    async function guardarEditor() {
+        if (!editorState) return;
+        const canvas = document.getElementById('caderno-editor-canvas');
+        const saveButton = document.getElementById('caderno-editor-save');
+        if (!canvas || !saveButton) return;
+        saveButton.disabled = true;
+        try {
+            const blob = await canvasParaBlob(canvas, 0.92);
+            if (!blob || !blob.size) throw new Error('blob');
+            const titulo = document.getElementById('caderno-editor-title')?.value.trim();
+            const disciplina = document.getElementById('caderno-editor-disciplina')?.value || 'Geral';
+            const dia = document.getElementById('caderno-editor-date')?.value || hojeISO();
+            const observacoes = document.getElementById('caderno-editor-observations')?.value.trim() || '';
+
+            if (editorState.existing) {
+                const foto = editorState.existing;
+                if (!foto.originalId) {
+                    foto.originalId = `${foto.id}_original`;
+                    await guardarFoto(foto.originalId, editorState.originalBlob).catch(() => {});
+                    await enviarFoto({ ...foto, id: foto.originalId, titulo: `${foto.titulo} (original)` }, editorState.originalBlob).catch(() => {});
+                }
+                await guardarFoto(foto.id, blob);
+                foto.titulo = titulo || foto.titulo;
+                foto.disciplina = disciplina;
+                foto.dia = dia;
+                foto.data = dia;
+                foto.observacoes = observacoes;
+                foto.tamanho = blob.size;
+                foto.originalId = foto.originalId || '';
+                const oldUrl = urls.get(foto.id);
+                if (oldUrl && oldUrl.startsWith('blob:')) URL.revokeObjectURL(oldUrl);
+                urls.delete(foto.id);
+                const enviados = lerEnviados();
+                enviados.delete(foto.id);
+                guardarEnviados(enviados);
+                await enviarFoto(foto, blob);
+                guardar();
+                toast('Fotografia atualizada.', 'success');
+            } else {
+                const id = novoId();
+                await guardarFoto(id, blob);
+                const jaNoDia = fotos.filter((f) => f.dia === dia).length;
+                const entrada = {
+                    id,
+                    titulo: titulo || `Foto ${dia} (${jaNoDia + 1})`,
+                    dia,
+                    disciplina,
+                    data: dia,
+                    tamanho: blob.size,
+                    observacoes,
+                    topico: '',
+                    originalId: '',
+                    transcricao: '',
+                    transcritoEm: 0,
+                    transcritoPor: '',
+                };
+                fotos.push(entrada);
+                enviarFoto(entrada, blob).catch(() => {});
+                guardar();
+                toast('Fotografia guardada no caderno.', 'success');
+            }
+            document.getElementById('caderno-editor')?.close();
+            editorState = null;
+        } catch {
+            toast('Não foi possível guardar a fotografia.', 'error');
+        } finally {
+            saveButton.disabled = false;
+        }
     }
 
     /* ── Cartões ────────────────────────────────────── */
@@ -328,6 +567,12 @@ window.Caderno = (() => {
         ver.dataset.cadernoOpen = foto.id;
         ver.append(icone('i-eye'), textoBotao('Ver'));
 
+        const editar = document.createElement('button');
+        editar.type = 'button';
+        editar.className = 'pdf-action pdf-action-secondary';
+        editar.dataset.cadernoEdit = foto.id;
+        editar.append(icone('i-pencil'), textoBotao('Editar'));
+
         const baixar = document.createElement('a');
         baixar.className = 'pdf-action pdf-action-secondary';
         baixar.dataset.cadernoDownload = foto.id;
@@ -351,7 +596,7 @@ window.Caderno = (() => {
         rodar.setAttribute('aria-label', `Rodar foto: ${foto.titulo}`);
         rodar.append(icone('i-rotate'), textoBotao('Rodar'));
 
-        accoes.append(ver, baixar, rodar, remover);
+        accoes.append(ver, editar, baixar, rodar, remover);
         corpo.append(accoes);
         li.append(previa, corpo);
         return li;
@@ -396,14 +641,56 @@ window.Caderno = (() => {
     }
 
     function desenhar() {
+        const searchEl = document.getElementById('caderno-search');
+        if (searchEl && !searchEl.dataset.cadernoBound) {
+            searchEl.dataset.cadernoBound = '1';
+            searchEl.addEventListener('input', () => { filtroPesquisa = searchEl.value.trim(); desenhar(); });
+        }
+        const discFilter = document.getElementById('caderno-disciplina');
+        if (discFilter && !discFilter.dataset.cadernoFilterBound) {
+            discFilter.dataset.cadernoFilterBound = '1';
+            discFilter.addEventListener('change', () => {
+                filtroDisciplina = discFilter.value === 'todas' ? 'todas' : normalizar(discFilter.value);
+                desenhar();
+            });
+        }
+        const diaFilter = document.getElementById('caderno-dia');
+        if (diaFilter && !diaFilter.dataset.cadernoFilterBound) {
+            diaFilter.dataset.cadernoFilterBound = '1';
+            diaFilter.addEventListener('change', () => { filtroData = diaFilter.value || ''; desenhar(); });
+        }
+        document.querySelectorAll('[data-caderno-view]').forEach((button) => {
+            if (button.dataset.cadernoViewBound) return;
+            button.dataset.cadernoViewBound = '1';
+            button.addEventListener('click', () => {
+                vistaCaderno = button.dataset.cadernoView;
+                document.querySelectorAll('[data-caderno-view]').forEach((b) => {
+                    b.classList.toggle('is-active', b === button);
+                    b.setAttribute('aria-pressed', String(b === button));
+                });
+                desenhar();
+            });
+        });
+
         const grelha = document.getElementById('caderno-grid');
         if (!grelha) return;
-        const filtradas = fotos.filter((f) => filtroDisciplina === 'todas' || normalizar(f.disciplina) === filtroDisciplina);
+        const filtradas = fotos.filter((f) => {
+            if (filtroDisciplina !== 'todas' && normalizar(f.disciplina) !== filtroDisciplina) return false;
+            if (filtroPesquisa && !normalizar(`${f.titulo} ${f.disciplina} ${f.observacoes || ''}`).includes(normalizar(filtroPesquisa))) return false;
+            if (filtroData && f.dia !== filtroData) return false;
+            return true;
+        });
+        grelha.classList.toggle('caderno-grid-list', vistaCaderno === 'list');
         grelha.replaceChildren(...filtradas.map(montarCard));
         hidratarMiniaturas(grelha).catch(() => {});
 
         const contagem = document.getElementById('caderno-count');
         if (contagem) contagem.textContent = `${fotos.length} ${fotos.length === 1 ? 'foto' : 'fotos'}`;
+        const discCount = document.getElementById('caderno-disc-count');
+        if (discCount) {
+            const used = new Set(fotos.map((f) => normalizar(f.disciplina)).filter(Boolean));
+            discCount.textContent = `${used.size} ${used.size === 1 ? 'disciplina' : 'disciplinas'}`;
+        }
 
         const vazio = document.getElementById('caderno-empty');
         if (vazio) vazio.hidden = fotos.length > 0;
@@ -670,17 +957,50 @@ window.Caderno = (() => {
 
         const addBtn = document.getElementById('caderno-add');
         const fileEl = document.getElementById('caderno-ficheiro');
-        if (addBtn && fileEl && !addBtn.dataset.cadernoBound) {
+        const cameraEl = document.getElementById('caderno-camera');
+        const cameraBtn = document.getElementById('caderno-camera-open');
+        const galleryBtn = document.getElementById('caderno-gallery-open');
+        const addMenu = document.getElementById('caderno-add-menu');
+        if (addBtn && fileEl && cameraEl && !addBtn.dataset.cadernoBound) {
             addBtn.dataset.cadernoBound = '1';
-            // No telemóvel, pedir a câmara diretamente.
-            try {
-                if (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '')) {
-                    fileEl.setAttribute('capture', 'environment');
+            const fecharMenu = () => { if (addMenu) addMenu.open = false; };
+            addBtn.addEventListener('click', (event) => {
+                event.preventDefault();
+                if (addMenu) addMenu.open = !addMenu.open;
+            });
+            cameraBtn?.addEventListener('click', () => {
+                fecharMenu();
+                cameraEl.click();
+            });
+            galleryBtn?.addEventListener('click', () => {
+                fecharMenu();
+                fileEl.click();
+            });
+            const processarImagens = (input) => {
+                if (!input.files || !input.files.length) return;
+                const files = [...input.files];
+                if (files.length === 1) abrirEditorFicheiro(files[0]).catch(() => {});
+                else {
+                    let index = 0;
+                    const importarSequencia = async () => {
+                        if (index >= files.length) return;
+                        await abrirEditorBlob(files[index], {
+                            dia: diaEl?.value || hojeISO(),
+                            disciplina: document.getElementById('caderno-disciplina')?.value === 'todas'
+                                ? 'Geral'
+                                : document.getElementById('caderno-disciplina')?.value || 'Geral',
+                        });
+                        index += 1;
+                    };
+                    importarSequencia();
                 }
-            } catch { /* segue sem capture */ }
-            addBtn.addEventListener('click', () => fileEl.click());
+                input.value = '';
+            };
+            cameraEl.addEventListener('change', () => processarImagens(cameraEl));
             fileEl.addEventListener('change', () => {
-                if (fileEl.files && fileEl.files.length) adicionarFicheiros(fileEl.files);
+                if (fileEl.files && fileEl.files.length) {
+                    processarImagens(fileEl);
+                }
                 fileEl.value = '';
             });
         }
@@ -690,9 +1010,18 @@ window.Caderno = (() => {
             grelha.dataset.cadernoBound = 'true';
             grelha.addEventListener('click', async (evento) => {
                 const abrirBotao = evento.target.closest('[data-caderno-open]');
+                const editarBotao = evento.target.closest('[data-caderno-edit]');
                 const removerBotao = evento.target.closest('[data-caderno-remove]');
                 const rodarBotao = evento.target.closest('[data-caderno-rodar]');
                 if (abrirBotao) abrir(abrirBotao.dataset.cadernoOpen);
+                else if (editarBotao) {
+                    const foto = porId(editarBotao.dataset.cadernoEdit);
+                    if (!foto) return;
+                    let blob = await lerFoto(foto.id).catch(() => null);
+                    if (!blob) blob = await buscarRemota(foto);
+                    if (blob) await abrirEditorBlob(blob, { foto });
+                    else toast('Não foi possível carregar esta fotografia.', 'error');
+                }
                 else if (removerBotao) apagar(removerBotao.dataset.cadernoRemove);
                 else if (rodarBotao) rodar(rodarBotao.dataset.cadernoRodar, rodarBotao);
             });
@@ -702,6 +1031,16 @@ window.Caderno = (() => {
                 evento.preventDefault();
                 descarregar(link.dataset.cadernoDownload);
             });
+            grelha.addEventListener('dragover', (evento) => { evento.preventDefault(); grelha.classList.add('is-dragover'); });
+            grelha.addEventListener('dragleave', () => grelha.classList.remove('is-dragover'));
+            grelha.addEventListener('drop', (evento) => {
+                evento.preventDefault();
+                grelha.classList.remove('is-dragover');
+                const files = [...(evento.dataTransfer?.files || [])].filter((file) => /^image\/(jpeg|png|webp)$/i.test(file.type));
+                if (!files.length) { toast('Arrasta JPEG, PNG ou WebP.', 'warn'); return; }
+                if (files.length === 1) abrirEditorFicheiro(files[0]).catch(() => {});
+                else files.forEach((file) => abrirEditorFicheiro(file).catch(() => {}));
+            });
         }
 
         const visor = dialogo();
@@ -709,6 +1048,118 @@ window.Caderno = (() => {
             visor.dataset.cadernoBound = 'true';
             visor.addEventListener('click', (evento) => {
                 if (evento.target.closest('#caderno-viewer-close') || evento.target === visor) fechar();
+            });
+        }
+
+        const editorDlg = document.getElementById('caderno-editor');
+        if (editorDlg && !editorDlg.dataset.cadernoBound) {
+            editorDlg.dataset.cadernoBound = '1';
+            document.getElementById('caderno-editor-close')?.addEventListener('click', () => { editorState = null; editorDlg.close(); });
+            document.getElementById('caderno-editor-cancel')?.addEventListener('click', () => { editorState = null; editorDlg.close(); });
+            document.getElementById('caderno-editor-save')?.addEventListener('click', guardarEditor);
+            document.getElementById('caderno-editor-left')?.addEventListener('click', () => rodarCanvasCanvas(false));
+            document.getElementById('caderno-editor-right')?.addEventListener('click', () => rodarCanvasCanvas(true));
+            document.getElementById('caderno-editor-undo')?.addEventListener('click', editorUndo);
+            document.getElementById('caderno-editor-redo')?.addEventListener('click', editorRedo);
+            document.getElementById('caderno-editor-zoom-in')?.addEventListener('click', () => {
+                if (!editorState) return;
+                editorState.zoom = Math.min(2.5, (editorState.zoom || 1) + 0.25);
+                const canvas = document.getElementById('caderno-editor-canvas');
+                if (canvas) canvas.style.width = `${editorState.zoom * 100}%`;
+                document.getElementById('caderno-editor-zoom-label').textContent = `${Math.round(editorState.zoom * 100)}%`;
+            });
+            document.getElementById('caderno-editor-zoom-out')?.addEventListener('click', () => {
+                if (!editorState) return;
+                editorState.zoom = Math.max(0.5, (editorState.zoom || 1) - 0.25);
+                const canvas = document.getElementById('caderno-editor-canvas');
+                if (canvas) canvas.style.width = `${editorState.zoom * 100}%`;
+                document.getElementById('caderno-editor-zoom-label').textContent = `${Math.round(editorState.zoom * 100)}%`;
+            });
+            document.getElementById('caderno-editor-reset')?.addEventListener('click', () => {
+                if (!editorState) return;
+                const canvas = document.getElementById('caderno-editor-canvas');
+                canvas.width = editorState.originalCanvas.width;
+                canvas.height = editorState.originalCanvas.height;
+                canvas.getContext('2d').drawImage(editorState.originalCanvas, 0, 0);
+                document.getElementById('caderno-editor-brightness').value = 100;
+                document.getElementById('caderno-editor-contrast').value = 100;
+                document.getElementById('caderno-editor-saturation').value = 100;
+                snapshotEditorCanvas();
+            });
+            ['caderno-editor-brightness', 'caderno-editor-contrast', 'caderno-editor-saturation'].forEach((id) => {
+                document.getElementById(id)?.addEventListener('change', () => { aplicarAjustes(); snapshotEditorCanvas(); });
+            });
+            document.querySelectorAll('[data-caderno-mode]').forEach((button) => button.addEventListener('click', () => {
+                if (!editorState) return;
+                editorState.mode = button.dataset.cadernoMode;
+                document.querySelectorAll('[data-caderno-mode]').forEach((b) => b.classList.toggle('is-active', b === button));
+                aplicarAjustes();
+                snapshotEditorCanvas();
+            }));
+            document.querySelectorAll('[data-caderno-tool]').forEach((button) => button.addEventListener('click', () => {
+                if (!editorState) return;
+                editorState.tool = button.dataset.cadernoTool;
+                document.querySelectorAll('[data-caderno-tool]').forEach((b) => b.classList.toggle('is-active', b === button));
+            }));
+            const canvas = document.getElementById('caderno-editor-canvas');
+            let drawing = false;
+            let cropStart = null;
+            canvas?.addEventListener('pointerdown', (event) => {
+                if (!editorState) return;
+                const rect = canvas.getBoundingClientRect();
+                const x = (event.clientX - rect.left) * (canvas.width / rect.width);
+                const y = (event.clientY - rect.top) * (canvas.height / rect.height);
+                if (['draw', 'highlight'].includes(editorState.tool)) {
+                    drawing = true;
+                    canvas.setPointerCapture?.(event.pointerId);
+                } else if (editorState.tool === 'crop') {
+                    cropStart = { x, y };
+                    canvas.setPointerCapture?.(event.pointerId);
+                } else if (editorState.tool === 'text') {
+                    const note = window.prompt('Texto da nota');
+                    if (note) {
+                        const ctx = canvas.getContext('2d');
+                        ctx.fillStyle = '#8585f5';
+                        ctx.font = `${Math.max(18, Math.round(canvas.width / 38))}px Inter, sans-serif`;
+                        ctx.fillText(note.slice(0, 80), x, y);
+                        snapshotEditorCanvas();
+                    }
+                }
+            });
+            canvas?.addEventListener('pointermove', (event) => {
+                if (!drawing || !editorState) return;
+                const rect = canvas.getBoundingCanvasRect?.() || canvas.getBoundingClientRect();
+                const x = (event.clientX - rect.left) * (canvas.width / rect.width);
+                const y = (event.clientY - rect.top) * (canvas.height / rect.height);
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = editorState.tool === 'highlight' ? 'rgba(255, 220, 90, 0.28)' : '#8585f5';
+                ctx.beginPath();
+                ctx.arc(x, y, editorState.tool === 'highlight' ? 8 : 3, 0, Math.PI * 2);
+                ctx.fill();
+            });
+            canvas?.addEventListener('pointerup', (event) => {
+                if (drawing) snapshotEditorCanvas();
+                drawing = false;
+                if (cropStart && editorState?.tool === 'crop') {
+                    const rect = canvas.getBoundingClientRect();
+                    const endX = (event.clientX - rect.left) * (canvas.width / rect.width);
+                    const endY = (event.clientY - rect.top) * (canvas.height / rect.height);
+                    const x = Math.max(0, Math.min(cropStart.x, endX));
+                    const y = Math.max(0, Math.min(cropStart.y, endY));
+                    const width = Math.abs(endX - cropStart.x);
+                    const height = Math.abs(endY - cropStart.y);
+                    if (width > 20 && height > 20) {
+                        const cropped = document.createElement('canvas');
+                        cropped.width = Math.round(width);
+                        cropped.height = Math.round(height);
+                        cropped.getContext('2d').drawImage(canvas, x, y, width, height, 0, 0, cropped.width, cropped.height);
+                        canvas.width = cropped.width;
+                        canvas.height = cropped.height;
+                        canvas.getContext('2d').drawImage(cropped, 0, 0);
+                        snapshotEditorCanvas();
+                    }
+                    cropStart = null;
+                }
             });
         }
 
@@ -764,5 +1215,12 @@ window.Caderno = (() => {
         if (mudou) guardarEnviados(enviados);
     }
 
-    return { carregar, ligar, listar: () => fotos, abrir, apagar };
+    return { carregar, ligar, listar: () => fotos, abrir, apagar, editar: async (id) => {
+        const foto = porId(id);
+        if (!foto) return;
+        let blob = await lerFoto(foto.id).catch(() => null);
+        if (!blob) blob = await buscarRemota(foto);
+        if (blob) await abrirEditorBlob(blob, { foto });
+        else toast('Não foi possível carregar esta fotografia.', 'error');
+    } };
 })();
