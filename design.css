@@ -4435,8 +4435,8 @@ dialog {
 }
 
 .dash-workspace-split > .dash-tasks {
-    flex-basis: 300px;
-    max-width: 300px;
+    flex-basis: 280px;
+    max-width: 280px;
     padding: 14px;
     border-left-color: #29292E;
 }
@@ -4470,8 +4470,8 @@ dialog {
 
 .dash-editor {
     flex: 0 1 auto;
-    height: 230px;
-    min-height: 180px !important;
+    height: 300px;
+    min-height: 220px !important;
     margin-top: 8px;
     padding: 10px 12px;
     border-radius: 7px !important;
@@ -4479,8 +4479,8 @@ dialog {
 
 #view-painel #journal-text,
 #view-painel #notes-preview {
-    height: 230px;
-    min-height: 180px !important;
+    height: 300px;
+    min-height: 220px !important;
 }
 
 .dash-notes-foot {
@@ -4736,8 +4736,8 @@ dialog {
 
     #view-painel #journal-text,
     #view-painel #notes-preview {
-        height: 180px;
-        min-height: 150px !important;
+        height: 240px;
+        min-height: 190px !important;
     }
 
     .dash-head {
@@ -4773,8 +4773,8 @@ dialog {
     }
 
     .dash-editor {
-        height: 180px;
-        min-height: 150px !important;
+        height: 240px;
+        min-height: 190px !important;
     }
 
     .dash-toolbar {
