@@ -2129,11 +2129,23 @@
         <div class="flex items-center gap-3 border-b border-line px-4 py-2.5">
             <h3 id="pdf-viewer-title" class="min-w-0 flex-1 truncate text-sm font-semibold">PDF</h3>
             <span class="hidden shrink-0 text-[10px] text-faint sm:inline">F ecrã inteiro · Esc fecha</span>
+            <button id="pdf-workspace-open" type="button"
+                class="icon-btn inline-flex shrink-0 items-center justify-center"
+                title="Abrir PDFs"
+                aria-label="Abrir PDFs">
+                <svg class="icon h-3.5 w-3.5"><use href="#i-plus"/></svg>
+            </button>
             <button id="pdf-viewer-link" type="button"
                 class="icon-btn inline-flex shrink-0 items-center justify-center"
                 title="Abrir noutro separador"
                 aria-label="Abrir PDF noutro separador">
                 <svg class="icon h-3.5 w-3.5"><use href="#i-external"/></svg>
+            </button>
+            <button id="pdf-viewer-download" type="button"
+                class="icon-btn inline-flex shrink-0 items-center justify-center"
+                title="Descarregar PDF"
+                aria-label="Descarregar PDF">
+                <svg class="icon h-3.5 w-3.5"><use href="#i-download"/></svg>
             </button>
             <button id="pdf-viewer-full" type="button" class="icon-btn" title="Ecrã inteiro (F)"
                 aria-label="Ecrã inteiro" aria-pressed="false">
@@ -2143,7 +2155,20 @@
                 <svg class="icon h-4 w-4"><use href="#i-x"/></svg>
             </button>
         </div>
-        <iframe id="pdf-viewer-frame" title="Visualizar PDF" class="block w-full border-0 bg-surface-2" style="height:68vh;"></iframe>
+        <div id="pdf-workspace" class="pdf-workspace">
+            <div id="pdf-workspace-tabs" class="pdf-workspace-tabs" role="tablist" aria-label="PDFs abertos"></div>
+            <div class="pdf-workspace-toolbar">
+                <label class="pdf-sync-option">
+                    <input id="pdf-sync-navigation" type="checkbox">
+                    <span>Sincronizar página e zoom</span>
+                </label>
+                <button id="pdf-layout-side" type="button" class="btn-soft text-xs" title="Ver PDFs lado a lado">Lado a lado</button>
+                <button id="pdf-layout-tabs" type="button" class="btn-soft text-xs" title="Ver apenas separadores">Separadores</button>
+            </div>
+            <div id="pdf-workspace-panels" class="pdf-workspace-panels" aria-label="Painéis de PDF"></div>
+        </div>
+        <input id="pdf-workspace-files" type="file" accept=".pdf,application/pdf" multiple hidden>
+        <iframe id="pdf-viewer-frame" title="Visualizar PDF" class="hidden w-full border-0 bg-surface-2" style="height:68vh;"></iframe>
         <div class="border-t border-line bg-surface-2 px-4 py-3">
             <details id="pdf-cite-details">
                 <summary class="cursor-pointer text-xs font-semibold text-muted transition hover:text-fg">Guardar citação nas Notas do Dia</summary>
@@ -2237,7 +2262,7 @@
             pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
         }
     </script>
-    <script src="src/pdfs.js?v=12"></script>
+    <script src="src/pdfs.js?v=13"></script>
     <script src="src/study-workspace.js?v=11"></script>
     <script src="vendor/katex/katex.min.js"></script>
     <script src="src/notas.js?v=12"></script>

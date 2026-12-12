@@ -882,6 +882,193 @@
     overflow-y: auto;
 }
 
+/* Visualizador multi-PDF */
+.pdf-workspace {
+    display: flex;
+    flex-direction: column;
+    height: 68vh;
+    min-height: 0;
+    background: var(--color-surface-2);
+}
+.pdf-viewer-max .pdf-workspace {
+    flex: 1 1 0;
+    height: auto;
+}
+.pdf-workspace-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 42px;
+    overflow-x: auto;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--color-line);
+    background: var(--color-surface);
+}
+.pdf-workspace-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 220px;
+    min-width: 0;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 6px 8px;
+    color: var(--color-muted);
+    background: transparent;
+    cursor: pointer;
+}
+.pdf-workspace-tab.is-active {
+    border-color: var(--color-line);
+    color: var(--color-fg);
+    background: var(--color-surface-2);
+}
+.pdf-workspace-tab-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.pdf-workspace-tab-close {
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    flex: 0 0 auto;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: inherit;
+}
+.pdf-workspace-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 42px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--color-line);
+}
+.pdf-sync-option {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-right: auto;
+    font-size: 12px;
+    color: var(--color-muted);
+}
+.pdf-workspace-panels {
+    display: flex;
+    flex: 1 1 0;
+    min-height: 0;
+    gap: 6px;
+    padding: 6px;
+}
+.pdf-workspace-panels.layout-tabs .pdf-panel:not(.is-active) {
+    display: none;
+}
+.pdf-workspace-panels.layout-tabs .pdf-panel.is-active {
+    flex-basis: 100% !important;
+}
+.pdf-panel {
+    display: flex;
+    min-width: 220px;
+    min-height: 180px;
+    flex: 1 1 50%;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--color-line);
+    border-radius: 10px;
+    background: #08090b;
+}
+.pdf-panel.is-active {
+    border-color: color-mix(in srgb, var(--color-brand) 55%, var(--color-line));
+}
+.pdf-panel-header {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 40px;
+    padding: 5px 7px;
+    border-bottom: 1px solid var(--color-line);
+    background: var(--color-surface);
+    cursor: grab;
+}
+.pdf-panel-header:active { cursor: grabbing; }
+.pdf-panel-title {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    font-weight: 600;
+}
+.pdf-page-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+}
+.pdf-panel-page {
+    width: 46px;
+    height: 30px;
+    border: 1px solid var(--color-line);
+    border-radius: 6px;
+    background: var(--color-surface-2);
+    color: var(--color-fg);
+    text-align: center;
+    font-size: 11px;
+}
+.pdf-panel-zoom {
+    min-width: 48px;
+    text-align: center;
+    font-size: 11px;
+    color: var(--color-muted);
+}
+.pdf-panel-content {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: auto;
+    padding: 12px;
+    background: #1b1c20;
+}
+.pdf-panel-loading,
+.pdf-panel-error {
+    display: grid;
+    place-items: center;
+    min-height: 100%;
+    color: var(--color-muted);
+    font-size: 12px;
+}
+.pdf-panel canvas {
+    display: block;
+    margin: 0 auto;
+    max-width: none;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, .38);
+}
+.pdf-panel-resizer {
+    flex: 0 0 6px;
+    width: 6px;
+    cursor: col-resize;
+    border-radius: 999px;
+    background: transparent;
+}
+.pdf-panel-resizer:hover,
+.pdf-panel-resizer.is-dragging {
+    background: var(--color-brand);
+}
+@media (max-width: 760px) {
+    .pdf-workspace-panels {
+        overflow-x: auto;
+    }
+    .pdf-workspace-panels.layout-side {
+        min-width: 100%;
+    }
+    .pdf-workspace-panels.layout-side .pdf-panel {
+        flex: 0 0 88%;
+        min-width: 88%;
+    }
+    .pdf-panel-resizer { display: none; }
+    .pdf-sync-option span { max-width: 120px; }
+}
+
 body > header.sticky {
     background: rgba(10, 10, 18, 0.7);
     

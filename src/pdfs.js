@@ -31,6 +31,10 @@ window.Pdfs = (() => {
     let docAberto = null;
     const pdfJsCache = new Map(); // docId -> Promise<PDFDocumentProxy|null>
     const pdfPreviewState = new WeakMap(); // container -> state
+    const openPdfs = new Map();
+    let activePdfId = null;
+    let workspaceLayout = 'side';
+    let workspaceResizeObserver = null;
 
     function origemPdfRenderizavel(doc) {
         if (!doc) return null;
@@ -742,16 +746,6 @@ window.Pdfs = (() => {
             return;
         }
 
-        // No telemóvel o iframe não renderiza PDFs de forma fiável:
-        // abre em aba nova (gesto direto; com fallback para o diálogo).
-        try {
-            const telemovel = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(navigator.userAgent || '');
-            if (telemovel) {
-                const nova = window.open(url, '_blank', 'noopener');
-                if (nova) return;
-            }
-        } catch { /* segue para o diálogo */ }
-
         mostrarNoDialogo(doc, url);
     }
 
@@ -764,9 +758,229 @@ window.Pdfs = (() => {
         link.setAttribute('aria-label', `Abrir “${doc.titulo}” noutro separador`);
         const baixar = document.getElementById('pdf-viewer-download');
         if (baixar) baixar.classList.toggle('hidden', doc.tipo === 'link' && !!doc.url);
-        frame().src = `${url}#view=FitH`;
+        abrirNoWorkspace(doc, url);
         dialogo().showModal();
         focarVisor();
+    }
+
+    function abrirNoWorkspace(doc, url) {
+        if (!openPdfs.has(doc.id)) {
+            openPdfs.set(doc.id, {
+                doc,
+                url,
+                pdf: null,
+                page: 1,
+                numPages: 1,
+                zoom: 1,
+                renderToken: 0,
+                renderTask: null,
+            });
+        }
+        activePdfId = doc.id;
+        docAberto = doc;
+        desenharWorkspace();
+        carregarPdfNoPainel(doc.id);
+    }
+
+    function desenharWorkspace() {
+        const tabs = document.getElementById('pdf-workspace-tabs');
+        const panels = document.getElementById('pdf-workspace-panels');
+        if (!tabs || !panels) return;
+
+        tabs.replaceChildren();
+        for (const [id, state] of openPdfs) {
+            const tab = document.createElement('button');
+            tab.type = 'button';
+            tab.className = `pdf-workspace-tab${id === activePdfId ? ' is-active' : ''}`;
+            tab.dataset.pdfTab = id;
+            tab.draggable = true;
+            tab.setAttribute('role', 'tab');
+            tab.setAttribute('aria-selected', String(id === activePdfId));
+
+            const titulo = document.createElement('span');
+            titulo.className = 'pdf-workspace-tab-title';
+            titulo.textContent = state.doc.titulo;
+            const fechar = document.createElement('span');
+            fechar.className = 'pdf-workspace-tab-close';
+            fechar.dataset.pdfTabClose = id;
+            fechar.textContent = '×';
+            fechar.setAttribute('aria-label', `Fechar ${state.doc.titulo}`);
+            tab.append(titulo, fechar);
+            tabs.append(tab);
+        }
+
+        panels.className = `pdf-workspace-panels layout-${workspaceLayout}`;
+        panels.replaceChildren();
+        let primeiro = true;
+        for (const [id, state] of openPdfs) {
+            if (!primeiro && workspaceLayout === 'side') {
+                const resizer = document.createElement('div');
+                resizer.className = 'pdf-panel-resizer';
+                resizer.dataset.pdfResizer = 'true';
+                panels.append(resizer);
+            }
+            primeiro = false;
+
+            const panel = document.createElement('section');
+            panel.className = `pdf-panel${id === activePdfId ? ' is-active' : ''}`;
+            panel.dataset.pdfPanel = id;
+            panel.draggable = false;
+            panel.innerHTML = `
+                <header class="pdf-panel-header" draggable="true">
+                    <span class="pdf-panel-title"></span>
+                    <div class="pdf-page-control">
+                        <button type="button" class="icon-btn pdf-page-prev" title="Página anterior" aria-label="Página anterior">‹</button>
+                        <input class="pdf-panel-page" type="number" min="1" title="Página atual" aria-label="Página atual">
+                        <span class="pdf-panel-total"></span>
+                        <button type="button" class="icon-btn pdf-page-next" title="Página seguinte" aria-label="Página seguinte">›</button>
+                    </div>
+                    <button type="button" class="icon-btn pdf-zoom-out" title="Diminuir zoom" aria-label="Diminuir zoom">−</button>
+                    <span class="pdf-panel-zoom"></span>
+                    <button type="button" class="icon-btn pdf-zoom-in" title="Aumentar zoom" aria-label="Aumentar zoom">+</button>
+                    <button type="button" class="icon-btn pdf-panel-close" title="Fechar PDF" aria-label="Fechar PDF">×</button>
+                </header>
+                <div class="pdf-panel-content"><div class="pdf-panel-loading">A carregar PDF…</div></div>
+            `;
+            panel.querySelector('.pdf-panel-title').textContent = state.doc.titulo;
+            panel.querySelector('.pdf-panel-page').value = String(state.page);
+            panel.querySelector('.pdf-panel-total').textContent = `/ ${state.numPages}`;
+            panel.querySelector('.pdf-panel-zoom').textContent = `${Math.round(state.zoom * 100)}%`;
+            panels.append(panel);
+        }
+
+        for (const [id, state] of openPdfs) {
+            carregarPdfNoPainel(id).catch(() => mostrarErroPdf(id));
+        }
+    }
+
+    function fecharPdfNoWorkspace(id) {
+        const state = openPdfs.get(id);
+        if (state?.renderTask) {
+            try { state.renderTask.cancel(); } catch { /* segue */ }
+        }
+        openPdfs.delete(id);
+        if (activePdfId === id) {
+            activePdfId = openPdfs.keys().next().value || null;
+        }
+        if (!openPdfs.size) {
+            fechar();
+            return;
+        }
+        if (activePdfId) {
+            docAberto = openPdfs.get(activePdfId)?.doc || null;
+        }
+        desenharWorkspace();
+    }
+
+    function alterarPagina(id, novaPagina) {
+        const state = openPdfs.get(id);
+        if (!state) return;
+        state.page = Math.max(1, Math.min(state.numPages, Number(novaPagina) || 1));
+        if (document.getElementById('pdf-sync-navigation')?.checked) {
+            for (const [otherId, other] of openPdfs) {
+                if (otherId !== id) {
+                    other.page = state.page;
+                    renderizarPainelPdf(otherId).catch(() => mostrarErroPdf(otherId));
+                }
+            }
+        }
+        renderizarPainelPdf(id).catch(() => mostrarErroPdf(id));
+    }
+
+    function alterarZoom(id, novoZoom) {
+        const state = openPdfs.get(id);
+        if (!state) return;
+        state.zoom = Math.max(.5, Math.min(3, novoZoom));
+        if (document.getElementById('pdf-sync-navigation')?.checked) {
+            for (const [otherId, other] of openPdfs) {
+                if (otherId !== id) {
+                    other.zoom = state.zoom;
+                    renderizarPainelPdf(otherId).catch(() => mostrarErroPdf(otherId));
+                }
+            }
+        }
+        renderizarPainelPdf(id).catch(() => mostrarErroPdf(id));
+    }
+
+    function reordenarAbertos(idOrigem, idDestino) {
+        if (!idOrigem || !idDestino || idOrigem === idDestino) return;
+        const entries = [...openPdfs.entries()];
+        const origem = entries.find(([id]) => id === idOrigem);
+        if (!origem) return;
+        const filtradas = entries.filter(([id]) => id !== idOrigem);
+        const destino = filtradas.findIndex(([id]) => id === idDestino);
+        filtradas.splice(destino < 0 ? filtradas.length : destino, 0, origem);
+        openPdfs.clear();
+        filtradas.forEach((entry) => openPdfs.set(entry[0], entry[1]));
+        desenharWorkspace();
+    }
+
+    async function carregarPdfNoPainel(id) {
+        const state = openPdfs.get(id);
+        const panel = document.querySelector(`[data-pdf-panel="${CSS.escape(id)}"]`);
+        if (!state || !panel) return;
+
+        if (!state.pdf) {
+            try {
+                state.pdf = await obterPdfJsDoc(state.doc);
+                if (!state.pdf) {
+                    mostrarErroPdf(id);
+                    return;
+                }
+                state.numPages = state.pdf.numPages;
+                panel.querySelector('.pdf-panel-total').textContent = `/ ${state.numPages}`;
+            } catch {
+                mostrarErroPdf(id);
+                return;
+            }
+        }
+
+        await renderizarPainelPdf(id);
+    }
+
+    async function renderizarPainelPdf(id) {
+        const state = openPdfs.get(id);
+        const panel = document.querySelector(`[data-pdf-panel="${CSS.escape(id)}"]`);
+        if (!state || !panel || !state.pdf) return;
+
+        const content = panel.querySelector('.pdf-panel-content');
+        const token = ++state.renderToken;
+        if (state.renderTask) {
+            try { state.renderTask.cancel(); } catch { /* segue */ }
+        }
+        state.page = Math.max(1, Math.min(state.numPages, Number(state.page) || 1));
+
+        try {
+            const page = await state.pdf.getPage(state.page);
+            if (!openPdfs.has(id) || token !== state.renderToken) return;
+            const base = page.getViewport({ scale: 1 });
+            const larguraDisponivel = Math.max(160, content.clientWidth - 24);
+            const escala = (larguraDisponivel / base.width) * state.zoom;
+            const viewport = page.getViewport({ scale: escala });
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.floor(viewport.width);
+            canvas.height = Math.floor(viewport.height);
+            const ctx = canvas.getContext('2d');
+            state.renderTask = page.render({ canvasContext: ctx, viewport });
+            await state.renderTask.promise;
+            if (!openPdfs.has(id) || token !== state.renderToken) return;
+            content.replaceChildren(canvas);
+            const input = panel.querySelector('.pdf-panel-page');
+            if (input) input.value = String(state.page);
+            panel.querySelector('.pdf-panel-total').textContent = `/ ${state.numPages}`;
+            panel.querySelector('.pdf-panel-zoom').textContent = `${Math.round(state.zoom * 100)}%`;
+        } catch (erro) {
+            if (erro?.name !== 'RenderingCancelledException') mostrarErroPdf(id);
+        } finally {
+            state.renderTask = null;
+        }
+    }
+
+    function mostrarErroPdf(id) {
+        const panel = document.querySelector(`[data-pdf-panel="${CSS.escape(id)}"]`);
+        if (!panel) return;
+        panel.querySelector('.pdf-panel-content').innerHTML =
+            '<div class="pdf-panel-error">Não foi possível renderizar este PDF.</div>';
     }
 
     /* O foco tem de ficar no diálogo, senão as teclas vão parar ao PDF.
@@ -784,6 +998,12 @@ window.Pdfs = (() => {
     function fechar() {
         const dlg = dialogo();
         docAberto = null;
+        openPdfs.clear();
+        activePdfId = null;
+        const panels = document.getElementById('pdf-workspace-panels');
+        const tabs = document.getElementById('pdf-workspace-tabs');
+        if (panels) panels.replaceChildren();
+        if (tabs) tabs.replaceChildren();
         if (!dlg.open) {
             frame().src = 'about:blank';
             return;
@@ -1081,6 +1301,46 @@ window.Pdfs = (() => {
         toast(entradas.length === 1 ? `“${entradas[0].titulo}” adicionado.` : `${entradas.length} PDFs adicionados.`, 'success');
     }
 
+    async function abrirFicheirosDirectos(files) {
+        const ficheiros = [...files].filter((file) =>
+            /\.pdf$/i.test(file.name) || /^application\/pdf$/i.test(file.type));
+        if (!ficheiros.length) {
+            toast('Escolhe pelo menos um ficheiro PDF.', 'warn');
+            return;
+        }
+
+        const entradas = [];
+        try {
+            for (const ficheiro of ficheiros) {
+                const entrada = {
+                    id: novoId(),
+                    titulo: tituloSugerido(ficheiro.name),
+                    categoria: '',
+                    data: hoje(),
+                    tipo: 'ficheiro',
+                    ficheiro: ficheiro.name,
+                    tamanho: ficheiro.size,
+                };
+                await guardarFicheiro(entrada.id, ficheiro);
+                docs.push(entrada);
+                entradas.push(entrada);
+                if (ficheiro.size <= FICHEIROS_MAX_BYTES) {
+                    await enviarFicheiro(entrada, ficheiro);
+                }
+            }
+            docs = ordenar(docs);
+            await guardar();
+            for (const entrada of entradas) {
+                const url = await urlDe(entrada);
+                if (url) abrirNoWorkspace(entrada, url);
+            }
+            dialogo().showModal();
+            toast(`${entradas.length} PDF(s) aberto(s).`, 'success');
+        } catch {
+            toast('Não foi possível abrir os ficheiros PDF.', 'error');
+        }
+    }
+
     /* ── Eventos ────────────────────────────────────────── */
 
     function ligarOuvintes() {
@@ -1175,6 +1435,121 @@ window.Pdfs = (() => {
                 if (evento.target.closest('#pdf-viewer-close') || evento.target === visor) fechar();
             });
 
+            const abrirWorkspace = document.getElementById('pdf-workspace-open');
+            const ficheirosWorkspace = document.getElementById('pdf-workspace-files');
+            if (abrirWorkspace && ficheirosWorkspace) {
+                abrirWorkspace.addEventListener('click', () => ficheirosWorkspace.click());
+                ficheirosWorkspace.addEventListener('change', () => {
+                    const files = [...ficheirosWorkspace.files];
+                    ficheirosWorkspace.value = '';
+                    abrirFicheirosDirectos(files);
+                });
+            }
+
+            const tabs = document.getElementById('pdf-workspace-tabs');
+            if (tabs) {
+                tabs.addEventListener('click', (evento) => {
+                    const fecharTab = evento.target.closest('[data-pdf-tab-close]');
+                    if (fecharTab) {
+                        evento.stopPropagation();
+                        fecharPdfNoWorkspace(fecharTab.dataset.pdfTabClose);
+                        return;
+                    }
+                    const tab = evento.target.closest('[data-pdf-tab]');
+                    if (!tab) return;
+                    activePdfId = tab.dataset.pdfTab;
+                    docAberto = openPdfs.get(activePdfId)?.doc || null;
+                    desenharWorkspace();
+                });
+                tabs.addEventListener('dragstart', (evento) => {
+                    const tab = evento.target.closest('[data-pdf-tab]');
+                    if (tab) evento.dataTransfer.setData('text/pdf-id', tab.dataset.pdfTab);
+                });
+                tabs.addEventListener('dragover', (evento) => {
+                    if (evento.target.closest('[data-pdf-tab]')) evento.preventDefault();
+                });
+                tabs.addEventListener('drop', (evento) => {
+                    const destino = evento.target.closest('[data-pdf-tab]');
+                    if (!destino) return;
+                    evento.preventDefault();
+                    reordenarAbertos(evento.dataTransfer.getData('text/pdf-id'), destino.dataset.pdfTab);
+                });
+            }
+
+            const panels = document.getElementById('pdf-workspace-panels');
+            if (panels) {
+                panels.addEventListener('click', (evento) => {
+                    const panel = evento.target.closest('[data-pdf-panel]');
+                    if (!panel) return;
+                    const id = panel.dataset.pdfPanel;
+                    if (activePdfId !== id) {
+                        activePdfId = id;
+                        docAberto = openPdfs.get(id)?.doc || null;
+                        desenharWorkspace();
+                    }
+                    if (evento.target.closest('.pdf-panel-close')) fecharPdfNoWorkspace(id);
+                    else if (evento.target.closest('.pdf-page-prev')) alterarPagina(id, (openPdfs.get(id)?.page || 1) - 1);
+                    else if (evento.target.closest('.pdf-page-next')) alterarPagina(id, (openPdfs.get(id)?.page || 1) + 1);
+                    else if (evento.target.closest('.pdf-zoom-out')) alterarZoom(id, (openPdfs.get(id)?.zoom || 1) - .25);
+                    else if (evento.target.closest('.pdf-zoom-in')) alterarZoom(id, (openPdfs.get(id)?.zoom || 1) + .25);
+                });
+                panels.addEventListener('change', (evento) => {
+                    const input = evento.target.closest('.pdf-panel-page');
+                    if (!input) return;
+                    const panel = input.closest('[data-pdf-panel]');
+                    if (panel) alterarPagina(panel.dataset.pdfPanel, input.value);
+                });
+                panels.addEventListener('dragstart', (evento) => {
+                    const header = evento.target.closest('.pdf-panel-header');
+                    const panel = header?.closest('[data-pdf-panel]');
+                    if (panel) evento.dataTransfer.setData('text/pdf-id', panel.dataset.pdfPanel);
+                });
+                panels.addEventListener('dragover', (evento) => {
+                    if (evento.target.closest('[data-pdf-panel]')) evento.preventDefault();
+                });
+                panels.addEventListener('drop', (evento) => {
+                    const destino = evento.target.closest('[data-pdf-panel]');
+                    if (!destino) return;
+                    evento.preventDefault();
+                    reordenarAbertos(evento.dataTransfer.getData('text/pdf-id'), destino.dataset.pdfPanel);
+                });
+                panels.addEventListener('pointerdown', (evento) => {
+                    const resizer = evento.target.closest('[data-pdf-resizer]');
+                    if (!resizer) return;
+                    const anterior = resizer.previousElementSibling;
+                    const seguinte = resizer.nextElementSibling;
+                    if (!anterior || !seguinte) return;
+                    evento.preventDefault();
+                    resizer.classList.add('is-dragging');
+                    const largura = anterior.getBoundingClientRect().width;
+                    const inicio = evento.clientX;
+                    anterior.style.flex = `0 0 ${largura}px`;
+                    seguinte.style.flex = '1 1 0';
+                    const mover = (moveEvent) => {
+                        const nova = Math.max(220, largura + moveEvent.clientX - inicio);
+                        anterior.style.flex = `0 0 ${nova}px`;
+                    };
+                    const parar = () => {
+                        resizer.classList.remove('is-dragging');
+                        window.removeEventListener('pointermove', mover);
+                        window.removeEventListener('pointerup', parar);
+                    };
+                    window.addEventListener('pointermove', mover);
+                    window.addEventListener('pointerup', parar);
+                });
+            }
+
+            const layoutSide = document.getElementById('pdf-layout-side');
+            const layoutTabs = document.getElementById('pdf-layout-tabs');
+            if (layoutSide) layoutSide.addEventListener('click', () => {
+                workspaceLayout = 'side';
+                desenharWorkspace();
+            });
+            if (layoutTabs) layoutTabs.addEventListener('click', () => {
+                workspaceLayout = 'tabs';
+                desenharWorkspace();
+            });
+
             const botaoMax = document.getElementById('pdf-viewer-full');
             if (botaoMax) botaoMax.addEventListener('click', () => alternarMax());
 
@@ -1219,11 +1594,28 @@ window.Pdfs = (() => {
             visor.addEventListener('close', () => {
                 aplicarMax(false);
                 frame().src = 'about:blank';
+                openPdfs.clear();
+                activePdfId = null;
+                document.getElementById('pdf-workspace-tabs')?.replaceChildren();
+                document.getElementById('pdf-workspace-panels')?.replaceChildren();
             });
 
             // Sair do ecrã inteiro com a tecla do sistema também reposiciona.
             document.addEventListener('fullscreenchange', () => {
                 if (document.fullscreenElement !== visor) aplicarMax(false);
+            });
+        }
+
+        if (!window.__pdfWorkspaceResizeBound) {
+            window.__pdfWorkspaceResizeBound = true;
+            let resizeTimer = null;
+            window.addEventListener('resize', () => {
+                clearTimeout(resizeTimer);
+                resizeTimer = setTimeout(() => {
+                    for (const id of openPdfs.keys()) {
+                        renderizarPainelPdf(id).catch(() => mostrarErroPdf(id));
+                    }
+                }, 120);
             });
         }
 
