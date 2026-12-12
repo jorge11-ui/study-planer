@@ -760,7 +760,8 @@ window.Pdfs = (() => {
         document.getElementById('pdf-viewer-title').textContent = doc.titulo;
         const link = document.getElementById('pdf-viewer-link');
         link.href = url;
-        link.title = `Abrir “${doc.titulo}” no navegador`;
+        link.title = `Abrir “${doc.titulo}” noutro separador`;
+        link.setAttribute('aria-label', `Abrir “${doc.titulo}” noutro separador`);
         const baixar = document.getElementById('pdf-viewer-download');
         if (baixar) baixar.classList.toggle('hidden', doc.tipo === 'link' && !!doc.url);
         frame().src = `${url}#view=FitH`;
