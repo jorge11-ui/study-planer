@@ -759,7 +759,7 @@ window.Pdfs = (() => {
         aplicarMax(false);
         document.getElementById('pdf-viewer-title').textContent = doc.titulo;
         const link = document.getElementById('pdf-viewer-link');
-        link.href = url;
+        link.dataset.pdfUrl = url;
         link.title = `Abrir “${doc.titulo}” noutro separador`;
         link.setAttribute('aria-label', `Abrir “${doc.titulo}” noutro separador`);
         const baixar = document.getElementById('pdf-viewer-download');
@@ -1177,6 +1177,13 @@ window.Pdfs = (() => {
 
             const botaoMax = document.getElementById('pdf-viewer-full');
             if (botaoMax) botaoMax.addEventListener('click', () => alternarMax());
+
+            const botaoSeparador = document.getElementById('pdf-viewer-link');
+            if (botaoSeparador) botaoSeparador.addEventListener('click', () => {
+                const url = botaoSeparador.dataset.pdfUrl;
+                if (!url) return;
+                window.open(url, '_blank', 'noopener,noreferrer');
+            });
 
             const botaoDescarregar = document.getElementById('pdf-viewer-download');
             if (botaoDescarregar) botaoDescarregar.addEventListener('click', () => {

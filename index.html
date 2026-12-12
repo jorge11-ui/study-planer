@@ -2129,12 +2129,12 @@
         <div class="flex items-center gap-3 border-b border-line px-4 py-2.5">
             <h3 id="pdf-viewer-title" class="min-w-0 flex-1 truncate text-sm font-semibold">PDF</h3>
             <span class="hidden shrink-0 text-[10px] text-faint sm:inline">F ecrã inteiro · Esc fecha</span>
-            <a id="pdf-viewer-link" href="#" target="_blank" rel="noopener"
+            <button id="pdf-viewer-link" type="button"
                 class="icon-btn inline-flex shrink-0 items-center justify-center"
                 title="Abrir noutro separador"
                 aria-label="Abrir PDF noutro separador">
                 <svg class="icon h-3.5 w-3.5"><use href="#i-external"/></svg>
-            </a>
+            </button>
             <button id="pdf-viewer-full" type="button" class="icon-btn" title="Ecrã inteiro (F)"
                 aria-label="Ecrã inteiro" aria-pressed="false">
                 <svg class="icon h-4 w-4"><use href="#i-expand"/></svg>
@@ -2237,7 +2237,7 @@
             pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
         }
     </script>
-    <script src="src/pdfs.js?v=11"></script>
+    <script src="src/pdfs.js?v=12"></script>
     <script src="src/study-workspace.js?v=11"></script>
     <script src="vendor/katex/katex.min.js"></script>
     <script src="src/notas.js?v=12"></script>
