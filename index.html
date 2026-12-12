@@ -15,7 +15,7 @@
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 5.5A1.5 1.5 0 0 1 5.5 4H10a2 2 0 0 1 2 2 2 2 0 0 1 2-2h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14a2 2 0 0 0-2 2 2 2 0 0 0-2-2H5.5A1.5 1.5 0 0 1 4 18.5z' fill='%23a24f36'/%3E%3C/svg%3E">
-    <link rel="stylesheet" href="app.css?v=8">
+    <link rel="stylesheet" href="app.css?v=11">
     <link rel="stylesheet" href="layout.css?v=13">
     <link rel="stylesheet" href="design.css?v=21">
     <link rel="stylesheet" href="vendor/katex/katex.min.css">
@@ -2125,49 +2125,57 @@
     <!-- Visualizador de PDF -->
     <dialog id="pdf-viewer"
         class="m-auto max-w-none overflow-hidden glass rounded-2xl border border-line bg-surface p-0 text-fg shadow-card backdrop:bg-black/70"
-        style="width:72vw;min-width:min(94vw,32rem);max-height:92vh;inset:0;">
-        <div class="flex items-center gap-3 border-b border-line px-4 py-2.5">
+        style="inset:0;">
+        <div class="pdf-viewer-topbar">
             <h3 id="pdf-viewer-title" class="min-w-0 flex-1 truncate text-sm font-semibold">PDF</h3>
-            <span class="hidden shrink-0 text-[10px] text-faint sm:inline">F ecrã inteiro · Esc fecha</span>
-            <button id="pdf-workspace-open" type="button"
-                class="icon-btn inline-flex shrink-0 items-center justify-center"
-                title="Abrir PDFs"
-                aria-label="Abrir PDFs">
-                <svg class="icon h-3.5 w-3.5"><use href="#i-plus"/></svg>
-            </button>
-            <button id="pdf-viewer-link" type="button"
-                class="icon-btn inline-flex shrink-0 items-center justify-center"
-                title="Abrir noutro separador"
-                aria-label="Abrir PDF noutro separador">
-                <svg class="icon h-3.5 w-3.5"><use href="#i-external"/></svg>
-            </button>
-            <button id="pdf-viewer-download" type="button"
-                class="icon-btn inline-flex shrink-0 items-center justify-center"
-                title="Descarregar PDF"
-                aria-label="Descarregar PDF">
-                <svg class="icon h-3.5 w-3.5"><use href="#i-download"/></svg>
-            </button>
-            <button id="pdf-viewer-full" type="button" class="icon-btn" title="Ecrã inteiro (F)"
-                aria-label="Ecrã inteiro" aria-pressed="false">
-                <svg class="icon h-4 w-4"><use href="#i-expand"/></svg>
-            </button>
+            <div class="pdf-viewer-menu-wrap">
+                <button id="pdf-viewer-menu-button" type="button" class="icon-btn"
+                    title="Mais opções" aria-label="Mais opções" aria-expanded="false">
+                    <svg class="icon h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>
+                    </svg>
+                </button>
+                <div id="pdf-viewer-menu" class="pdf-viewer-menu hidden" role="menu" aria-label="Opções do visualizador">
+                    <button id="pdf-viewer-link" type="button" class="pdf-menu-item" role="menuitem">
+                        <svg class="icon h-4 w-4"><use href="#i-external"/></svg><span>Abrir noutro separador</span>
+                    </button>
+                    <button id="pdf-viewer-download" type="button" class="pdf-menu-item" role="menuitem">
+                        <svg class="icon h-4 w-4"><use href="#i-download"/></svg><span>Descarregar PDF</span>
+                    </button>
+                    <button id="pdf-viewer-full" type="button" class="pdf-menu-item" role="menuitem" title="Ecrã inteiro (F)" aria-label="Ecrã inteiro" aria-pressed="false">
+                        <svg class="icon h-4 w-4"><use href="#i-expand"/></svg><span>Ecrã inteiro</span>
+                    </button>
+                    <div class="pdf-menu-divider"></div>
+                    <button id="pdf-layout-side" type="button" class="pdf-menu-item" role="menuitem">
+                        <svg class="icon h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                            <rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>
+                        </svg><span>Lado a lado</span>
+                    </button>
+                    <button id="pdf-layout-tabs" type="button" class="pdf-menu-item" role="menuitem">
+                        <svg class="icon h-4 w-4"><use href="#i-file-text"/></svg><span>Um documento</span>
+                    </button>
+                </div>
+            </div>
             <button id="pdf-viewer-close" type="button" class="icon-btn" title="Fechar" aria-label="Fechar">
                 <svg class="icon h-4 w-4"><use href="#i-x"/></svg>
             </button>
         </div>
         <div id="pdf-workspace" class="pdf-workspace">
-            <div id="pdf-workspace-tabs" class="pdf-workspace-tabs" role="tablist" aria-label="PDFs abertos"></div>
-            <div class="pdf-workspace-toolbar">
-                <label class="pdf-sync-option">
-                    <input id="pdf-sync-navigation" type="checkbox">
-                    <span>Sincronizar página e zoom</span>
+            <div class="pdf-tabbar">
+                <div id="pdf-workspace-tabs" class="pdf-workspace-tabs" role="tablist" aria-label="PDFs abertos"></div>
+                <label id="pdf-sync-option" class="pdf-sync-toggle" title="Sincronizar página e zoom" aria-label="Sincronizar página e zoom">
+                    <input id="pdf-sync-navigation" type="checkbox" aria-label="Sincronizar página e zoom">
+                    <svg class="icon h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="m7 22-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>
+                    </svg>
                 </label>
-                <button id="pdf-layout-side" type="button" class="btn-soft text-xs" title="Ver PDFs lado a lado">Lado a lado</button>
-                <button id="pdf-layout-tabs" type="button" class="btn-soft text-xs" title="Ver apenas separadores">Separadores</button>
+                <button id="pdf-workspace-open" type="button" class="icon-btn pdf-add-tab"
+                    title="Abrir PDFs" aria-label="Abrir PDFs">
+                    <svg class="icon h-4 w-4"><use href="#i-plus"/></svg>
+                </button>
             </div>
             <div id="pdf-workspace-panels" class="pdf-workspace-panels" aria-label="Painéis de PDF"></div>
         </div>
-        <input id="pdf-workspace-files" type="file" accept=".pdf,application/pdf" multiple hidden>
         <iframe id="pdf-viewer-frame" title="Visualizar PDF" class="hidden w-full border-0 bg-surface-2" style="height:68vh;"></iframe>
         <div class="border-t border-line bg-surface-2 px-4 py-3">
             <details id="pdf-cite-details">
@@ -2187,6 +2195,55 @@
                     </div>
                 </div>
             </details>
+        </div>
+    </dialog>
+
+    <dialog id="pdf-workspace-picker" class="pdf-picker-dialog">
+        <div class="pdf-picker-header">
+            <div class="min-w-0">
+                <h3>Adicionar PDFs</h3>
+                <p>Escolhe documentos da tua biblioteca para abrir lado a lado.</p>
+            </div>
+            <button id="pdf-picker-close" type="button" class="icon-btn" title="Fechar" aria-label="Fechar">
+                <svg class="icon h-4 w-4"><use href="#i-x"/></svg>
+            </button>
+        </div>
+        <label class="pdf-picker-search-wrap">
+            <svg class="icon h-4 w-4"><use href="#i-search"/></svg>
+            <input id="pdf-picker-search" type="search" placeholder="Procurar PDFs…" autocomplete="off">
+        </label>
+        <div id="pdf-picker-list" class="pdf-picker-list" role="group" aria-label="PDFs da biblioteca"></div>
+        <div class="pdf-picker-footer">
+            <button id="pdf-picker-files" type="button" class="pdf-picker-upload">
+                <svg class="icon h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 16V4m0 0L7 9m5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/>
+                </svg>
+                <span>Carregar ficheiros</span>
+            </button>
+            <button id="pdf-picker-add" type="button" class="btn-primary" disabled>Adicionar PDFs</button>
+        </div>
+        <input id="pdf-workspace-files" type="file" accept=".pdf,application/pdf" multiple hidden>
+    </dialog>
+
+    <dialog id="pdf-open-choice" class="pdf-picker-dialog pdf-open-choice">
+        <div class="pdf-picker-header">
+            <div class="min-w-0">
+                <h3 id="pdf-open-choice-title">Abrir PDF</h3>
+                <p>Escolhe onde queres consultar este documento.</p>
+            </div>
+            <button id="pdf-open-choice-close" type="button" class="icon-btn" title="Fechar" aria-label="Fechar">
+                <svg class="icon h-4 w-4"><use href="#i-x"/></svg>
+            </button>
+        </div>
+        <div class="pdf-open-choice-actions">
+            <button id="pdf-open-in-app" type="button" class="pdf-open-choice-option">
+                <svg class="icon h-4 w-4"><use href="#i-file-text"/></svg>
+                <span><strong>Abrir na aplicação</strong><small>Usar painéis, separadores e controlos de leitura.</small></span>
+            </button>
+            <button id="pdf-open-in-browser" type="button" class="pdf-open-choice-option">
+                <svg class="icon h-4 w-4"><use href="#i-external"/></svg>
+                <span><strong>Abrir num novo separador</strong><small>Usar o visualizador nativo do navegador.</small></span>
+            </button>
         </div>
     </dialog>
 
@@ -2262,7 +2319,7 @@
             pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
         }
     </script>
-    <script src="src/pdfs.js?v=13"></script>
+    <script src="src/pdfs.js?v=16"></script>
     <script src="src/study-workspace.js?v=11"></script>
     <script src="vendor/katex/katex.min.js"></script>
     <script src="src/notas.js?v=12"></script>

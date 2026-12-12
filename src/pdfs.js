@@ -35,6 +35,9 @@ window.Pdfs = (() => {
     let activePdfId = null;
     let workspaceLayout = 'side';
     let workspaceResizeObserver = null;
+    const pdfPickerSelected = new Set();
+    const externalBlobUrls = new Map();
+    let pdfOpenChoiceId = null;
 
     function origemPdfRenderizavel(doc) {
         if (!doc) return null;
@@ -749,6 +752,69 @@ window.Pdfs = (() => {
         mostrarNoDialogo(doc, url);
     }
 
+    function escolherAbertura(id) {
+        const doc = porId(id);
+        const escolha = document.getElementById('pdf-open-choice');
+        if (!doc || !escolha) return;
+        pdfOpenChoiceId = id;
+        document.getElementById('pdf-open-choice-title').textContent = doc.titulo;
+        escolha.showModal();
+    }
+
+    async function urlParaAbrirExternamente(doc, visitados = new Set()) {
+        if (!doc || visitados.has(doc.id)) return '';
+        visitados.add(doc.id);
+        if (doc.tipo === 'link') {
+            if (doc.url) return doc.url;
+            return urlParaAbrirExternamente(porId(doc.alvo), visitados);
+        }
+        if (doc.tipo !== 'ficheiro') return '';
+
+        if (externalBlobUrls.has(doc.id)) return externalBlobUrls.get(doc.id);
+        let blob = null;
+        try { blob = await lerFicheiro(doc.id); } catch { blob = null; }
+        if (!blob) blob = await buscarFicheiroRemoto(doc);
+        if (!blob) return '';
+
+        const pdfBlob = blob.type === 'application/pdf'
+            ? blob
+            : new Blob([blob], { type: 'application/pdf' });
+        const url = URL.createObjectURL(pdfBlob);
+        externalBlobUrls.set(doc.id, url);
+        return url;
+    }
+
+    async function abrirExternamente(id) {
+        const doc = porId(id);
+        if (!doc) return;
+
+        let novaJanela = null;
+        try {
+            novaJanela = window.open('about:blank', '_blank');
+        } catch {
+            toast('O navegador bloqueou a abertura do novo separador.', 'warn');
+            return;
+        }
+        if (!novaJanela) {
+            toast('Permite pop-ups para abrir o PDF num novo separador.', 'warn');
+            return;
+        }
+
+        try {
+            const url = await urlParaAbrirExternamente(doc);
+            if (!url) {
+                novaJanela.close();
+                toast('Não foi possível obter o ficheiro PDF neste aparelho.', 'error');
+                return;
+            }
+            novaJanela.opener = null;
+            novaJanela.location.replace(url);
+        } catch {
+            novaJanela.close();
+            toast('Não foi possível abrir o PDF noutro separador.', 'error');
+        }
+    }
+
     function mostrarNoDialogo(doc, url) {
         aplicarMax(false);
         document.getElementById('pdf-viewer-title').textContent = doc.titulo;
@@ -773,11 +839,23 @@ window.Pdfs = (() => {
                 numPages: 1,
                 zoom: 1,
                 renderToken: 0,
-                renderTask: null,
+                pageObserver: null,
+                renderTasks: new Map(),
+                renderingPages: new Map(),
+                onContentScroll: null,
+                scrollRaf: 0,
             });
         }
         activePdfId = doc.id;
         docAberto = doc;
+        const link = document.getElementById('pdf-viewer-link');
+        if (link) {
+            link.dataset.pdfUrl = url;
+            link.title = `Abrir “${doc.titulo}” noutro separador`;
+            link.setAttribute('aria-label', `Abrir “${doc.titulo}” noutro separador`);
+        }
+        const baixar = document.getElementById('pdf-viewer-download');
+        if (baixar) baixar.classList.toggle('hidden', doc.tipo === 'link' && !!doc.url);
         desenharWorkspace();
         carregarPdfNoPainel(doc.id);
     }
@@ -827,37 +905,90 @@ window.Pdfs = (() => {
             panel.draggable = false;
             panel.innerHTML = `
                 <header class="pdf-panel-header" draggable="true">
-                    <span class="pdf-panel-title"></span>
+                    <span class="pdf-panel-title" title=""></span>
                     <div class="pdf-page-control">
-                        <button type="button" class="icon-btn pdf-page-prev" title="Página anterior" aria-label="Página anterior">‹</button>
+                        <button type="button" class="pdf-control-btn pdf-page-prev" title="Página anterior" aria-label="Página anterior">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+                        </button>
                         <input class="pdf-panel-page" type="number" min="1" title="Página atual" aria-label="Página atual">
                         <span class="pdf-panel-total"></span>
-                        <button type="button" class="icon-btn pdf-page-next" title="Página seguinte" aria-label="Página seguinte">›</button>
+                        <button type="button" class="pdf-control-btn pdf-page-next" title="Página seguinte" aria-label="Página seguinte">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                        </button>
                     </div>
-                    <button type="button" class="icon-btn pdf-zoom-out" title="Diminuir zoom" aria-label="Diminuir zoom">−</button>
-                    <span class="pdf-panel-zoom"></span>
-                    <button type="button" class="icon-btn pdf-zoom-in" title="Aumentar zoom" aria-label="Aumentar zoom">+</button>
-                    <button type="button" class="icon-btn pdf-panel-close" title="Fechar PDF" aria-label="Fechar PDF">×</button>
+                    <div class="pdf-zoom-control">
+                        <button type="button" class="pdf-control-btn pdf-zoom-out" title="Diminuir zoom" aria-label="Diminuir zoom">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+                        </button>
+                        <span class="pdf-panel-zoom"></span>
+                        <button type="button" class="pdf-control-btn pdf-zoom-in" title="Aumentar zoom" aria-label="Aumentar zoom">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                        </button>
+                    </div>
+                    <button type="button" class="pdf-control-btn pdf-fit-width" title="Ajustar à largura" aria-label="Ajustar à largura">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7V5h2M20 7V5h-2M4 17v2h2m14-2v2h-2M8 12h8m-3-3 3 3-3 3"/></svg>
+                    </button>
+                    <button type="button" class="pdf-control-btn pdf-panel-external" title="Abrir num novo separador" aria-label="Abrir num novo separador">
+                        <svg class="icon h-3.5 w-3.5"><use href="#i-external"/></svg>
+                    </button>
                 </header>
                 <div class="pdf-panel-content"><div class="pdf-panel-loading">A carregar PDF…</div></div>
             `;
             panel.querySelector('.pdf-panel-title').textContent = state.doc.titulo;
+            panel.querySelector('.pdf-panel-title').title = state.doc.titulo;
             panel.querySelector('.pdf-panel-page').value = String(state.page);
             panel.querySelector('.pdf-panel-total').textContent = `/ ${state.numPages}`;
             panel.querySelector('.pdf-panel-zoom').textContent = `${Math.round(state.zoom * 100)}%`;
             panels.append(panel);
         }
 
+        const tituloVisor = document.getElementById('pdf-viewer-title');
+        const ativo = openPdfs.get(activePdfId);
+        if (ativo) {
+            docAberto = ativo.doc;
+            const link = document.getElementById('pdf-viewer-link');
+            if (link) {
+                link.dataset.pdfUrl = ativo.url;
+                link.title = `Abrir “${ativo.doc.titulo}” noutro separador`;
+                link.setAttribute('aria-label', `Abrir “${ativo.doc.titulo}” noutro separador`);
+            }
+            document.getElementById('pdf-viewer-download')?.classList.toggle(
+                'hidden', ativo.doc.tipo === 'link' && !!ativo.doc.url,
+            );
+        }
+        if (tituloVisor) {
+            tituloVisor.textContent = openPdfs.size > 1
+                ? `${openPdfs.size} PDFs abertos`
+                : (openPdfs.get(activePdfId)?.doc.titulo || 'PDF');
+        }
+        document.getElementById('pdf-layout-side')?.setAttribute('aria-pressed', String(workspaceLayout === 'side'));
+        document.getElementById('pdf-layout-tabs')?.setAttribute('aria-pressed', String(workspaceLayout === 'tabs'));
+
         for (const [id, state] of openPdfs) {
             carregarPdfNoPainel(id).catch(() => mostrarErroPdf(id));
         }
     }
 
+    function cancelarRenderizacaoPainel(state) {
+        if (!state) return;
+        state.renderToken += 1;
+        state.pageObserver?.disconnect();
+        state.pageObserver = null;
+        for (const task of state.renderTasks.values()) {
+            try { task.cancel(); } catch { /* segue */ }
+        }
+        state.renderTasks.clear();
+        state.renderingPages.clear();
+        if (state.onContentScroll) {
+            state.onContentScroll.target?.removeEventListener('scroll', state.onContentScroll.handler);
+            state.onContentScroll = null;
+        }
+        if (state.scrollRaf) cancelAnimationFrame(state.scrollRaf);
+    }
+
     function fecharPdfNoWorkspace(id) {
         const state = openPdfs.get(id);
-        if (state?.renderTask) {
-            try { state.renderTask.cancel(); } catch { /* segue */ }
-        }
+        cancelarRenderizacaoPainel(state);
         openPdfs.delete(id);
         if (activePdfId === id) {
             activePdfId = openPdfs.keys().next().value || null;
@@ -876,15 +1007,15 @@ window.Pdfs = (() => {
         const state = openPdfs.get(id);
         if (!state) return;
         state.page = Math.max(1, Math.min(state.numPages, Number(novaPagina) || 1));
+        irParaPagina(id, state.page);
         if (document.getElementById('pdf-sync-navigation')?.checked) {
             for (const [otherId, other] of openPdfs) {
                 if (otherId !== id) {
-                    other.page = state.page;
-                    renderizarPainelPdf(otherId).catch(() => mostrarErroPdf(otherId));
+                    other.page = Math.min(other.numPages, state.page);
+                    irParaPagina(otherId, other.page);
                 }
             }
         }
-        renderizarPainelPdf(id).catch(() => mostrarErroPdf(id));
     }
 
     function alterarZoom(id, novoZoom) {
@@ -900,6 +1031,20 @@ window.Pdfs = (() => {
             }
         }
         renderizarPainelPdf(id).catch(() => mostrarErroPdf(id));
+    }
+
+    function irParaPagina(id, numero, comportamento = 'smooth') {
+        const panel = document.querySelector(`[data-pdf-panel="${CSS.escape(id)}"]`);
+        const slot = panel?.querySelector(`[data-pdf-page-number="${numero}"]`);
+        const content = panel?.querySelector('.pdf-panel-content');
+        const stack = panel?.querySelector('.pdf-page-stack');
+        if (!slot || !content || !stack) return;
+        content.scrollTo({
+            top: Math.max(0, slot.offsetTop - stack.offsetTop),
+            behavior: comportamento,
+        });
+        const input = panel.querySelector('.pdf-panel-page');
+        if (input) input.value = String(numero);
     }
 
     function reordenarAbertos(idOrigem, idDestino) {
@@ -945,42 +1090,138 @@ window.Pdfs = (() => {
 
         const content = panel.querySelector('.pdf-panel-content');
         const token = ++state.renderToken;
-        if (state.renderTask) {
-            try { state.renderTask.cancel(); } catch { /* segue */ }
+        state.pageObserver?.disconnect();
+        state.pageObserver = null;
+        for (const task of state.renderTasks.values()) {
+            try { task.cancel(); } catch { /* segue */ }
         }
+        state.renderTasks.clear();
+        state.renderingPages.clear();
         state.page = Math.max(1, Math.min(state.numPages, Number(state.page) || 1));
+        const stack = document.createElement('div');
+        stack.className = 'pdf-page-stack';
+        const slots = [];
+        for (let numero = 1; numero <= state.numPages; numero += 1) {
+            const slot = document.createElement('div');
+            slot.className = 'pdf-page-slot';
+            slot.dataset.pdfPageNumber = String(numero);
+            slot.setAttribute('aria-label', `Página ${numero}`);
+            slots.push(slot);
+            stack.append(slot);
+        }
+        content.replaceChildren(stack);
+        panel.querySelector('.pdf-panel-total').textContent = `/ ${state.numPages}`;
+        panel.querySelector('.pdf-panel-zoom').textContent = `${Math.round(state.zoom * 100)}%`;
 
+        const renderPagina = (numero) => {
+            renderizarPaginaPainel(id, numero, token).catch((erro) => {
+                if (erro?.name !== 'RenderingCancelledException' && token === state.renderToken) {
+                    mostrarErroPdf(id, numero);
+                }
+            });
+        };
+        if ('IntersectionObserver' in window) {
+            state.pageObserver = new IntersectionObserver((entries) => {
+                for (const entry of entries) {
+                    if (!entry.isIntersecting) continue;
+                    const numero = Number(entry.target.dataset.pdfPageNumber);
+                    renderPagina(numero - 1);
+                    renderPagina(numero);
+                    renderPagina(numero + 1);
+                }
+            }, { root: content, rootMargin: '480px 0px', threshold: .01 });
+            slots.forEach((slot) => state.pageObserver.observe(slot));
+        } else {
+            slots.forEach((slot) => renderPagina(Number(slot.dataset.pdfPageNumber)));
+        }
+
+        if (state.onContentScroll) {
+            state.onContentScroll.target?.removeEventListener('scroll', state.onContentScroll.handler);
+        }
+        const aoRolar = () => {
+            if (state.scrollRaf) cancelAnimationFrame(state.scrollRaf);
+            state.scrollRaf = requestAnimationFrame(() => {
+                state.scrollRaf = 0;
+                if (!openPdfs.has(id) || token !== state.renderToken) return;
+                const rect = content.getBoundingClientRect();
+                const centro = document.elementFromPoint(
+                    rect.left + rect.width / 2,
+                    rect.top + rect.height / 2,
+                )?.closest('.pdf-page-slot');
+                let numero = Number(centro?.dataset.pdfPageNumber);
+                if (!numero) {
+                    const alvo = content.scrollTop + 72;
+                    let baixo = 0;
+                    let alto = slots.length - 1;
+                    while (baixo < alto) {
+                        const meio = Math.ceil((baixo + alto) / 2);
+                        if (slots[meio].offsetTop <= alvo) baixo = meio;
+                        else alto = meio - 1;
+                    }
+                    numero = baixo + 1;
+                }
+                if (state.page === numero) return;
+                state.page = numero;
+                const input = panel.querySelector('.pdf-panel-page');
+                if (input) input.value = String(numero);
+                if (document.getElementById('pdf-sync-navigation')?.checked) {
+                    for (const [otherId, other] of openPdfs) {
+                        if (otherId === id) continue;
+                        const outraPagina = Math.min(other.numPages, numero);
+                        if (other.page === outraPagina) continue;
+                        other.page = outraPagina;
+                        irParaPagina(otherId, outraPagina);
+                    }
+                }
+            });
+        };
+        content.addEventListener('scroll', aoRolar, { passive: true });
+        state.onContentScroll = { target: content, handler: aoRolar };
+        irParaPagina(id, state.page, 'auto');
+    }
+
+    async function renderizarPaginaPainel(id, numero, token) {
+        const state = openPdfs.get(id);
+        const panel = document.querySelector(`[data-pdf-panel="${CSS.escape(id)}"]`);
+        const slot = panel?.querySelector(`[data-pdf-page-number="${numero}"]`);
+        if (!state || !panel || !slot || numero < 1 || numero > state.numPages
+            || token !== state.renderToken || state.renderingPages.has(numero)) return;
+        state.renderingPages.set(numero, token);
+        let task = null;
         try {
-            const page = await state.pdf.getPage(state.page);
+            const page = await state.pdf.getPage(numero);
             if (!openPdfs.has(id) || token !== state.renderToken) return;
+            const content = panel.querySelector('.pdf-panel-content');
             const base = page.getViewport({ scale: 1 });
-            const larguraDisponivel = Math.max(160, content.clientWidth - 24);
-            const escala = (larguraDisponivel / base.width) * state.zoom;
-            const viewport = page.getViewport({ scale: escala });
+            const larguraDisponivel = Math.max(160, content.clientWidth - 28);
+            const viewport = page.getViewport({
+                scale: (larguraDisponivel / base.width) * state.zoom,
+            });
+            slot.style.aspectRatio = `${base.width} / ${base.height}`;
+            slot.style.width = `${Math.max(larguraDisponivel, viewport.width)}px`;
             const canvas = document.createElement('canvas');
-            canvas.width = Math.floor(viewport.width);
-            canvas.height = Math.floor(viewport.height);
-            const ctx = canvas.getContext('2d');
-            state.renderTask = page.render({ canvasContext: ctx, viewport });
-            await state.renderTask.promise;
+            canvas.width = Math.ceil(viewport.width);
+            canvas.height = Math.ceil(viewport.height);
+            canvas.style.width = `${viewport.width}px`;
+            canvas.style.height = `${viewport.height}px`;
+            task = page.render({ canvasContext: canvas.getContext('2d'), viewport });
+            state.renderTasks.set(numero, task);
+            await task.promise;
             if (!openPdfs.has(id) || token !== state.renderToken) return;
-            content.replaceChildren(canvas);
-            const input = panel.querySelector('.pdf-panel-page');
-            if (input) input.value = String(state.page);
-            panel.querySelector('.pdf-panel-total').textContent = `/ ${state.numPages}`;
-            panel.querySelector('.pdf-panel-zoom').textContent = `${Math.round(state.zoom * 100)}%`;
-        } catch (erro) {
-            if (erro?.name !== 'RenderingCancelledException') mostrarErroPdf(id);
+            slot.replaceChildren(canvas);
         } finally {
-            state.renderTask = null;
+            if (state.renderTasks.get(numero) === task) state.renderTasks.delete(numero);
+            if (state.renderingPages.get(numero) === token) state.renderingPages.delete(numero);
         }
     }
 
-    function mostrarErroPdf(id) {
+    function mostrarErroPdf(id, numero) {
         const panel = document.querySelector(`[data-pdf-panel="${CSS.escape(id)}"]`);
         if (!panel) return;
-        panel.querySelector('.pdf-panel-content').innerHTML =
-            '<div class="pdf-panel-error">Não foi possível renderizar este PDF.</div>';
+        const slot = numero
+            ? panel.querySelector(`[data-pdf-page-number="${numero}"]`)
+            : panel.querySelector('.pdf-panel-content');
+        if (slot) slot.innerHTML = '<div class="pdf-panel-error">Não foi possível renderizar esta página.</div>';
     }
 
     /* O foco tem de ficar no diálogo, senão as teclas vão parar ao PDF.
@@ -1058,6 +1299,8 @@ window.Pdfs = (() => {
             botao.setAttribute('aria-label', valor ? 'Sair do ecrã inteiro' : 'Ecrã inteiro');
             botao.title = valor ? 'Sair do ecrã inteiro (F)' : 'Ecrã inteiro (F)';
             botao.querySelector('use').setAttribute('href', valor ? '#i-collapse' : '#i-expand');
+            const texto = botao.querySelector('span');
+            if (texto) texto.textContent = valor ? 'Sair do ecrã inteiro' : 'Ecrã inteiro';
         }
     }
 
@@ -1341,6 +1584,91 @@ window.Pdfs = (() => {
         }
     }
 
+    function desenharSeletorWorkspace() {
+        const lista = document.getElementById('pdf-picker-list');
+        const pesquisa = normalizar(document.getElementById('pdf-picker-search')?.value || '');
+        if (!lista) return;
+
+        lista.replaceChildren();
+        const disponiveis = ordenar(docs.filter((doc) => !openPdfs.has(doc.id)))
+            .filter((doc) => !pesquisa || normalizar([
+                doc.titulo, doc.categoria, doc.ficheiro,
+            ].filter(Boolean).join(' ')).includes(pesquisa));
+
+        if (!disponiveis.length) {
+            const vazio = document.createElement('p');
+            vazio.className = 'pdf-picker-empty';
+            vazio.textContent = docs.length
+                ? 'Não há outros PDFs disponíveis para adicionar.'
+                : 'A biblioteca ainda não tem PDFs.';
+            lista.append(vazio);
+        }
+
+        for (const doc of disponiveis) {
+            const linha = document.createElement('label');
+            linha.className = 'pdf-picker-row';
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.dataset.pdfPickerId = doc.id;
+            checkbox.checked = pdfPickerSelected.has(doc.id);
+            const copia = document.createElement('span');
+            copia.className = 'pdf-picker-row-copy';
+            const titulo = document.createElement('span');
+            titulo.className = 'pdf-picker-row-title';
+            titulo.textContent = doc.titulo;
+            const meta = document.createElement('span');
+            meta.className = 'pdf-picker-row-meta';
+            meta.textContent = [doc.categoria, doc.tipo === 'link' ? 'Link' : 'PDF']
+                .filter(Boolean).join(' · ');
+            copia.append(titulo, meta);
+            linha.append(checkbox, copia);
+            lista.append(linha);
+        }
+
+        atualizarBotaoSeletorWorkspace();
+    }
+
+    function atualizarBotaoSeletorWorkspace() {
+        const botaoAdicionar = document.getElementById('pdf-picker-add');
+        if (!botaoAdicionar) return;
+        const total = pdfPickerSelected.size;
+        botaoAdicionar.disabled = total === 0;
+        botaoAdicionar.textContent = total
+            ? `Adicionar ${total} PDF${total === 1 ? '' : 's'}`
+            : 'Adicionar PDFs';
+    }
+
+    function abrirSeletorWorkspace() {
+        const seletor = document.getElementById('pdf-workspace-picker');
+        if (!seletor) return;
+        pdfPickerSelected.clear();
+        const pesquisa = document.getElementById('pdf-picker-search');
+        if (pesquisa) pesquisa.value = '';
+        desenharSeletorWorkspace();
+        seletor.showModal();
+        pesquisa?.focus({ preventScroll: true });
+    }
+
+    async function adicionarSelecionadosWorkspace() {
+        const ids = [...pdfPickerSelected];
+        let indisponiveis = 0;
+        for (const id of ids) {
+            const doc = porId(id);
+            if (!doc || openPdfs.has(id)) continue;
+            const url = await urlDe(doc);
+            if (!url) {
+                indisponiveis += 1;
+                continue;
+            }
+            abrirNoWorkspace(doc, url);
+        }
+
+        document.getElementById('pdf-workspace-picker')?.close();
+        if (indisponiveis) {
+            toast(`${indisponiveis} PDF(s) ainda não estão disponíveis neste aparelho.`, 'warn');
+        }
+    }
+
     /* ── Eventos ────────────────────────────────────────── */
 
     function ligarOuvintes() {
@@ -1361,7 +1689,7 @@ window.Pdfs = (() => {
                 const abrirBotao = evento.target.closest('[data-pdf-open]');
                 const removerBotao = evento.target.closest('[data-pdf-remove]');
 
-                if (abrirBotao) abrir(abrirBotao.dataset.pdfOpen);
+                if (abrirBotao) escolherAbertura(abrirBotao.dataset.pdfOpen);
                 else if (removerBotao) apagar(removerBotao.dataset.pdfRemove);
             });
 
@@ -1437,12 +1765,38 @@ window.Pdfs = (() => {
 
             const abrirWorkspace = document.getElementById('pdf-workspace-open');
             const ficheirosWorkspace = document.getElementById('pdf-workspace-files');
+            const seletorWorkspace = document.getElementById('pdf-workspace-picker');
             if (abrirWorkspace && ficheirosWorkspace) {
-                abrirWorkspace.addEventListener('click', () => ficheirosWorkspace.click());
+                abrirWorkspace.addEventListener('click', () => abrirSeletorWorkspace());
                 ficheirosWorkspace.addEventListener('change', () => {
                     const files = [...ficheirosWorkspace.files];
                     ficheirosWorkspace.value = '';
+                    if (files.length) seletorWorkspace?.close();
                     abrirFicheirosDirectos(files);
+                });
+            }
+            if (seletorWorkspace) {
+                seletorWorkspace.addEventListener('click', (evento) => {
+                    if (evento.target === seletorWorkspace
+                        || evento.target.closest('#pdf-picker-close')) {
+                        seletorWorkspace.close();
+                    }
+                });
+                document.getElementById('pdf-picker-search')?.addEventListener('input', () => {
+                    desenharSeletorWorkspace();
+                });
+                document.getElementById('pdf-picker-list')?.addEventListener('change', (evento) => {
+                    const checkbox = evento.target.closest('[data-pdf-picker-id]');
+                    if (!checkbox) return;
+                    if (checkbox.checked) pdfPickerSelected.add(checkbox.dataset.pdfPickerId);
+                    else pdfPickerSelected.delete(checkbox.dataset.pdfPickerId);
+                    atualizarBotaoSeletorWorkspace();
+                });
+                document.getElementById('pdf-picker-add')?.addEventListener('click', () => {
+                    adicionarSelecionadosWorkspace();
+                });
+                document.getElementById('pdf-picker-files')?.addEventListener('click', () => {
+                    ficheirosWorkspace?.click();
                 });
             }
 
@@ -1482,16 +1836,20 @@ window.Pdfs = (() => {
                     const panel = evento.target.closest('[data-pdf-panel]');
                     if (!panel) return;
                     const id = panel.dataset.pdfPanel;
+                    if (evento.target.closest('.pdf-panel-external')) {
+                        abrirExternamente(id);
+                        return;
+                    }
                     if (activePdfId !== id) {
                         activePdfId = id;
                         docAberto = openPdfs.get(id)?.doc || null;
                         desenharWorkspace();
                     }
-                    if (evento.target.closest('.pdf-panel-close')) fecharPdfNoWorkspace(id);
-                    else if (evento.target.closest('.pdf-page-prev')) alterarPagina(id, (openPdfs.get(id)?.page || 1) - 1);
+                    if (evento.target.closest('.pdf-page-prev')) alterarPagina(id, (openPdfs.get(id)?.page || 1) - 1);
                     else if (evento.target.closest('.pdf-page-next')) alterarPagina(id, (openPdfs.get(id)?.page || 1) + 1);
                     else if (evento.target.closest('.pdf-zoom-out')) alterarZoom(id, (openPdfs.get(id)?.zoom || 1) - .25);
                     else if (evento.target.closest('.pdf-zoom-in')) alterarZoom(id, (openPdfs.get(id)?.zoom || 1) + .25);
+                    else if (evento.target.closest('.pdf-fit-width')) alterarZoom(id, 1);
                 });
                 panels.addEventListener('change', (evento) => {
                     const input = evento.target.closest('.pdf-panel-page');
@@ -1550,15 +1908,76 @@ window.Pdfs = (() => {
                 desenharWorkspace();
             });
 
+            const menuButton = document.getElementById('pdf-viewer-menu-button');
+            const menu = document.getElementById('pdf-viewer-menu');
+            const toggleSync = document.getElementById('pdf-sync-navigation');
+            const syncOption = document.getElementById('pdf-sync-option');
+            const syncState = () => {
+                if (syncOption) syncOption.setAttribute('aria-pressed', String(!!toggleSync?.checked));
+            };
+            if (toggleSync) toggleSync.addEventListener('change', syncState);
+            syncState();
+            if (menuButton && menu) {
+                menuButton.addEventListener('click', () => {
+                    const abrir = menu.classList.contains('hidden');
+                    menu.classList.toggle('hidden', !abrir);
+                    menuButton.setAttribute('aria-expanded', String(abrir));
+                });
+                menu.addEventListener('click', (evento) => {
+                    if (evento.target.closest('button')) {
+                        menu.classList.add('hidden');
+                        menuButton.setAttribute('aria-expanded', 'false');
+                    }
+                });
+                document.addEventListener('click', (evento) => {
+                    if (!evento.target.closest('.pdf-viewer-menu-wrap')) {
+                        menu.classList.add('hidden');
+                        menuButton.setAttribute('aria-expanded', 'false');
+                    }
+                });
+                document.addEventListener('keydown', (evento) => {
+                    if (evento.key === 'Escape') {
+                        if (!menu.classList.contains('hidden')) {
+                            evento.preventDefault();
+                            evento.stopPropagation();
+                        }
+                        menu.classList.add('hidden');
+                        menuButton.setAttribute('aria-expanded', 'false');
+                    }
+                });
+            }
+
             const botaoMax = document.getElementById('pdf-viewer-full');
             if (botaoMax) botaoMax.addEventListener('click', () => alternarMax());
 
             const botaoSeparador = document.getElementById('pdf-viewer-link');
             if (botaoSeparador) botaoSeparador.addEventListener('click', () => {
-                const url = botaoSeparador.dataset.pdfUrl;
-                if (!url) return;
-                window.open(url, '_blank', 'noopener,noreferrer');
+                if (docAberto) abrirExternamente(docAberto.id);
             });
+
+            const escolhaAbertura = document.getElementById('pdf-open-choice');
+            if (escolhaAbertura && !escolhaAbertura.dataset.pdfBound) {
+                escolhaAbertura.dataset.pdfBound = 'true';
+                escolhaAbertura.addEventListener('click', (evento) => {
+                    if (evento.target === escolhaAbertura || evento.target.closest('#pdf-open-choice-close')) {
+                        pdfOpenChoiceId = null;
+                        escolhaAbertura.close();
+                    }
+                });
+                escolhaAbertura.addEventListener('cancel', () => { pdfOpenChoiceId = null; });
+                document.getElementById('pdf-open-in-app')?.addEventListener('click', () => {
+                    const id = pdfOpenChoiceId;
+                    pdfOpenChoiceId = null;
+                    escolhaAbertura.close();
+                    if (id) abrir(id);
+                });
+                document.getElementById('pdf-open-in-browser')?.addEventListener('click', () => {
+                    const id = pdfOpenChoiceId;
+                    pdfOpenChoiceId = null;
+                    if (id) abrirExternamente(id);
+                    escolhaAbertura.close();
+                });
+            }
 
             const botaoDescarregar = document.getElementById('pdf-viewer-download');
             if (botaoDescarregar) botaoDescarregar.addEventListener('click', () => {
@@ -1594,8 +2013,11 @@ window.Pdfs = (() => {
             visor.addEventListener('close', () => {
                 aplicarMax(false);
                 frame().src = 'about:blank';
+                for (const state of openPdfs.values()) cancelarRenderizacaoPainel(state);
                 openPdfs.clear();
                 activePdfId = null;
+                document.getElementById('pdf-viewer-menu')?.classList.add('hidden');
+                document.getElementById('pdf-viewer-menu-button')?.setAttribute('aria-expanded', 'false');
                 document.getElementById('pdf-workspace-tabs')?.replaceChildren();
                 document.getElementById('pdf-workspace-panels')?.replaceChildren();
             });
