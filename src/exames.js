@@ -912,7 +912,10 @@ function boardTopicsHtml(tops) {
   return `<div class="ex-board">
     <p class="ex-board-hint">Arrasta um tópico pela pega para o mover entre estados. No telemóvel, toca na pega e desliza.</p>
     ${BOARD_GRUPOS.map(g => {
-    const itens = tops.filter(t => g.inclui.includes(t.estado));
+    const itens = tops.filter(t => {
+      const estado = t.estado || 'nao_iniciado';
+      return g.inclui.includes(estado);
+    });
     return `<section class="ex-board-group" data-grupo="${g.chave}" aria-label="${esc(g.titulo)}">
       <header class="ex-board-head">
         <span class="ex-board-dot ex-board-dot-${g.chave}"></span>
