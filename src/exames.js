@@ -1152,7 +1152,17 @@ function renderTopics(){
     state.topics.push({ id: uid('top'), disciplinaId, parentId: subNode.id, tipo:'topico', kind:'topic', titulo, descricao:'', importance:3, prioridade:3, difficulty:3, estado, masteryPct:0, confianca:3, confidence:3, notasPessoais:'', dificuldades:'', materialIds:[], exercicioIds:[], exerciseCount:0, studyMinutes:0, accuracyPct:null, lastRecommendedAt:0, reviewLapses:0, recommendationHistory:[], ultimaAtividade: Date.now() });
     saveState(); miniToast('Tópico adicionado.');
   });
-  $('#ex-topic-q')?.addEventListener('input', e=>{ ui.topicQuery = e.target.value; renderTopics(); });
+  $('#ex-topic-q')?.addEventListener('input', e=>{
+    ui.topicQuery = e.target.value;
+    const cursor = e.target.selectionStart;
+    renderTopics();
+    const search = $('#ex-topic-q');
+    if(search){
+      search.focus();
+      const pos = Math.min(cursor ?? search.value.length, search.value.length);
+      search.setSelectionRange(pos, pos);
+    }
+  });
   $('#ex-topic-fdisc')?.addEventListener('change', e=>{ ui.topicFilterDisc = e.target.value; renderTopics(); });
   $('#ex-topic-festado')?.addEventListener('change', e=>{ ui.topicFilterEstado = e.target.value; renderTopics(); });
   $('#ex-topic-fpriority')?.addEventListener('change', e=>{ ui.topicFilterPriority = e.target.value; renderTopics(); });
