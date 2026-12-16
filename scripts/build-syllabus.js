@@ -284,7 +284,7 @@ const activeNodes = nodeList.filter((n) => n.status === 'active');
 const draftNodes = nodeList.filter((n) => n.status === 'draft');
 const catalog = {
   schemaVersion: 1,
-  version: '2026-11.4',
+  version: '2026-11.5',
   generatedAt: new Date().toISOString(),
   targetExamYear: TARGET_EXAM_YEAR,
   sourceExamYear: SOURCE_EXAM_YEAR,

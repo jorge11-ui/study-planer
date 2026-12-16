@@ -196,7 +196,19 @@ function mergeCatalogState(source) {
   const oldExams = new Map(out.exams.map(e => [e.id, e]));
   const defaults = (catalog.exams || []).map(e => {
     const old = oldExams.get(e.id) || {};
-    return { id: e.id, nome: e.name, cor: e.color, examCode: e.examCode, sourceUrls: e.sourceUrls, status:e.status||'active', needsValidation:!!e.needsValidation, dataExame: old.dataExame || '', weeklyMinutes: old.weeklyMinutes || 300, goal: old.goal || 80, ...old };
+    return {
+      ...old,
+      id: e.id,
+      nome: e.name,
+      cor: e.color,
+      examCode: e.examCode,
+      sourceUrls: e.sourceUrls,
+      status: e.status || 'active',
+      needsValidation: !!e.needsValidation,
+      dataExame: old.dataExame || '',
+      weeklyMinutes: old.weeklyMinutes || 300,
+      goal: old.goal || 80,
+    };
   });
   out.exams = [...defaults, ...out.exams.filter(e => !defaults.some(d => d.id === e.id))];
   out.catalogVersion = catalog.version;
