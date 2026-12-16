@@ -60,6 +60,13 @@ test('catálogo: cada exame tem id, nome e estado válido', () => {
   }
 });
 
+test('catálogo: contém as quatro disciplinas dos exames nacionais', () => {
+  assert.deepEqual(
+    new Set(catalogo.exams.filter((e) => e.status === 'active').map((e) => e.id)),
+    new Set(['disc-mat', 'disc-fqa', 'disc-bio', 'disc-pt']),
+  );
+});
+
 test('catálogo: IDs únicos, curtos e sem caracteres inesperados', () => {
   const vistos = new Set();
   for (const no of TODOS) {

@@ -60,6 +60,7 @@ const DISC_DEFAULT = [
   { id: 'disc-mat', nome: 'Matemática A', cor: '#7AA7D9' },
   { id: 'disc-fqa', nome: 'Física e Química A', cor: '#6FBF8E' },
   { id: 'disc-bio', nome: 'Biologia e Geologia', cor: '#C18AE0' },
+  { id: 'disc-pt', nome: 'Português', cor: '#E0A458' },
 ];
 function discNomeToId(nome) {
   if (/portugu/i.test(nome||'')) return 'disc-pt';
