@@ -424,7 +424,7 @@ function activeEngineTopics(){ const exam=activeExam(); return exam ? state.topi
 function renderExamSelector(){
   const select=$('#ex-current-exam'); if(!select || !state) return;
   const exams=state.exams.filter(e=>e.id!=='disc-geral');
-  if(ui.activeExamId==='all' || (ui.activeExamId && !exams.some(e=>e.id===ui.activeExamId))) ui.activeExamId=exams[0]?.id||'all';
+  if(ui.activeExamId && ui.activeExamId!=='all' && !exams.some(e=>e.id===ui.activeExamId)) ui.activeExamId='all';
   select.innerHTML=`${exams.length>1?`<option value="all" ${ui.activeExamId==='all'?'selected':''}>Todos os exames</option>`:''}${exams.map(e=>`<option value="${esc(e.id)}" ${ui.activeExamId===e.id?'selected':''}>${esc(e.nome)}</option>`).join('')}`;
   if(!select.dataset.bound){
     select.dataset.bound='1';
