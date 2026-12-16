@@ -5947,9 +5947,14 @@ dialog::backdrop {
 
 #view-exames .ex-toolbar {
     display: grid;
-    grid-template-columns: minmax(180px, 1fr) repeat(3, minmax(150px, .55fr));
+    grid-template-columns: minmax(180px, 1fr) repeat(3, minmax(150px, .55fr)) 130px;
     gap: 7px;
     align-items: center;
+}
+
+#view-exames .ex-toolbar .ex-view-toggle {
+    grid-column: 5;
+    justify-self: end;
 }
 
 #view-exames .ex-toolbar-between {
@@ -6145,6 +6150,10 @@ dialog::backdrop {
 }
 
 @media (max-width: 900px) {
+    #view-exames .ex-toolbar .ex-view-toggle {
+        grid-column: auto;
+        justify-self: end;
+    }
     #view-exames .ex-planner-config .ex-form-grid-2,
     #view-exames .ex-form-topics,
     #view-exames .ex-form-mats,
