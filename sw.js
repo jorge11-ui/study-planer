@@ -3,7 +3,7 @@
    JS/CSS = rede-primeiro (para apanhar deploys novos assim que há rede);
    fontes/imagens/vendor = cache-primeiro; /api/* nunca passa pela cache.
    Ao mudar ficheiros, subir CACHE para forçar atualização. */
-const CACHE = 'study-journal-v60';
+const CACHE = 'study-journal-v63';
 
 const NUCLEO = [
     '/',
@@ -11,6 +11,7 @@ const NUCLEO = [
     '/app.css',
     '/layout.css',
     '/design.css',
+    '/dashboard.css',
     '/manifest.webmanifest',
     '/src/dashboard.js',
     '/src/revisao.js',

@@ -133,27 +133,6 @@ window.SJDash = (() => {
             $('dash-date-label').textContent = ehHoje ? `Hoje, ${texto}` : texto;
         }
 
-        const tarefas = tarefasDoDia(chaveDe(alvo));
-        const pendentes = tarefas.filter((t) => !t.done).length;
-        const feitas = tarefas.filter((t) => t.done).length;
-        const minutos = minutosDoDia(alvo);
-        const proximo = proximoEvento();
-
-        if ($('dash-summary')) {
-            const partes = [];
-            partes.push(pendentes === 0 && feitas === 0
-                ? 'Sem tarefas para este dia'
-                : `${pendentes} ${pendentes === 1 ? 'tarefa pendente' : 'tarefas pendentes'}`);
-            if (feitas) partes.push(`${feitas} ${feitas === 1 ? 'concluída' : 'concluídas'}`);
-            if (minutos > 0) partes.push(`${fmtCurto(minutos)} de estudo`);
-            if (proximo) {
-                const dias = Math.round((proximo.date - new Date().setHours(0, 0, 0, 0)) / 86400000);
-                if (dias <= 30) {
-                    partes.push(`${proximo.titulo} ${dias === 0 ? 'é hoje' : dias === 1 ? 'é amanhã' : `em ${dias} dias`}`);
-                }
-            }
-            $('dash-summary').textContent = partes.join(' · ');
-        }
     }
 
     /* ── Progresso diário ───────────────────────────────── */
@@ -227,22 +206,22 @@ window.SJDash = (() => {
         const caixa = $('dash-upcoming');
         if (!caixa) return;
         const eventos = recolherEventos().slice(0, 6);
+        const painel = $('dash-upcoming-panel');
+        const lower = caixa.closest('.dash-lower');
         if ($('dash-upcoming-count')) {
             $('dash-upcoming-count').textContent = eventos.length ? `${eventos.length}` : '';
         }
         caixa.replaceChildren();
 
-        if (!eventos.length) {
-            const vazio = document.createElement('div');
-            vazio.className = 'dash-empty';
-            vazio.textContent = 'Sem testes, trabalhos ou exames marcados.';
-            caixa.append(vazio);
-            return;
-        }
+        if (painel) painel.classList.toggle('hidden', eventos.length === 0);
+        if (lower) lower.classList.toggle('no-events', eventos.length === 0);
+
+        if (!eventos.length) return;
 
         eventos.forEach((ev) => {
             const row = document.createElement('div');
             row.className = 'dash-event';
+            row.setAttribute('role', 'button');
 
             const data = document.createElement('span');
             data.className = 'dash-event-date';
@@ -276,12 +255,15 @@ window.SJDash = (() => {
             row.append(data, corpo);
 
             row.tabIndex = 0;
-            row.style.cursor = 'pointer';
             row.title = 'Abrir no calendário';
-            row.addEventListener('click', () => {
+            const abrir = () => {
                 const chave = chaveDe(ev.date);
                 if (window.StudyJournal?.abrirDia) window.StudyJournal.abrirDia(chave);
                 else document.querySelector('[data-view="calendario"]')?.click();
+            };
+            row.addEventListener('click', abrir);
+            row.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); abrir(); }
             });
             caixa.append(row);
         });
@@ -529,22 +511,52 @@ window.SJDash = (() => {
 
     /* ── Ações rápidas / shell ──────────────────────────── */
 
+    function ligarEditorExpand() {
+        const botao = $('note-expand');
+        const caixa = document.querySelector('#view-painel .dash-notes');
+        if (!botao || !caixa) return;
+
+        const aplicar = (aberto) => {
+            caixa.classList.toggle('is-expanded', aberto);
+            document.body.classList.toggle('sj-editor-expanded', aberto);
+            botao.setAttribute('aria-pressed', String(aberto));
+            botao.title = aberto ? 'Reduzir editor' : 'Expandir editor';
+            botao.setAttribute('aria-label', botao.title);
+            botao.querySelector('use')?.setAttribute('href', aberto ? '#i-collapse' : '#i-expand');
+        };
+
+        botao.addEventListener('click', () => {
+            const aberto = !caixa.classList.contains('is-expanded');
+            aplicar(aberto);
+            if (aberto) $('journal-text')?.focus({ preventScroll: true });
+        });
+
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && caixa.classList.contains('is-expanded')) {
+                aplicar(false);
+                botao.focus();
+            }
+        });
+    }
+
     function ligarAcoes() {
         $('dash-new-task')?.addEventListener('click', () => {
             const input = $('task-input');
             input?.scrollIntoView({ behavior: 'smooth', block: 'center' });
             input?.focus();
         });
+        $('dash-task-add-btn')?.addEventListener('click', () => {
+            const input = $('task-input');
+            input?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            input?.focus();
+        });
 
         $('dash-new-note')?.addEventListener('click', () => {
-            const abrir = $('quick-note-open');
-            if (abrir) {
-                abrir.click();
-                return;
-            }
-            const area = $('journal-text');
-            area?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            area?.focus();
+            const caixa = $('dash-notes');
+            caixa?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            const titulo = $('note-title');
+            if (titulo && !titulo.value.trim()) titulo.focus();
+            else $('journal-text')?.focus();
         });
 
         document.querySelectorAll('[data-go-view]').forEach((botao) => {
@@ -629,6 +641,7 @@ window.SJDash = (() => {
         if (ligado) return;
         ligado = true;
         ligarAcoes();
+        ligarEditorExpand();
         ligarSidebar();
         ligarSyncStatus();
 

@@ -62,8 +62,13 @@
       applyTaskFilter();
     };
     // Chamado depois de um pull para o Painel mostrar os metadados
-    // (título/disciplina/categoria) que chegaram do outro aparelho.
+    // (título/disciplina/categoria) que chegaram do outro aparelho, e
+    // quando o dia selecionado muda (pesquisa, notas recentes, calendário).
     window.__swRefreshNota = load;
+    if (!window.__swMetaDayBound) {
+      window.__swMetaDayBound = true;
+      document.addEventListener('study-journal:day-loaded', () => window.__swRefreshNota?.());
+    }
 
     const save = () => {
       const day = selectedDayKey();
@@ -73,6 +78,7 @@
         category: category?.value || 'resumo',
         examTopic: examTopic?.value || '',
       });
+      renderRecentNotes();
     };
 
     [title, subject, category, examTopic].forEach(el => {
@@ -82,9 +88,15 @@
       el.addEventListener('change', save);
     });
 
-    $('#day-prev')?.addEventListener('click', () => setTimeout(load, 0));
-    $('#day-next')?.addEventListener('click', () => setTimeout(load, 0));
-    $('#cal-today')?.addEventListener('click', () => setTimeout(load, 0));
+    const bindDay = (sel) => {
+      const el = $(sel);
+      if (!el || el.dataset.swMetaDay) return;
+      el.dataset.swMetaDay = '1';
+      el.addEventListener('click', () => setTimeout(load, 0));
+    };
+    bindDay('#day-prev');
+    bindDay('#day-next');
+    bindDay('#cal-today');
 
     if (!text.dataset.swIndexBound) {
       text.dataset.swIndexBound = '1';
@@ -131,22 +143,47 @@
     box.replaceChildren();
     if (!items.length) {
       const p = document.createElement('p');
-      p.className = 'text-[12px] text-[#777]';
+      p.className = 'dash-empty-text';
       p.textContent = 'Sem notas recentes.';
       box.append(p);
       return;
     }
+    const MESES = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+    const fmtDia = (it) => {
+      const d = it.updatedAt ? new Date(it.updatedAt) : new Date(`${it.day}T12:00:00`);
+      if (Number.isNaN(d.getTime())) return it.day;
+      const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+      const dia = new Date(d); dia.setHours(0, 0, 0, 0);
+      const diff = Math.round((hoje - dia) / 86400000);
+      if (diff === 0) return 'Hoje';
+      if (diff === 1) return 'Ontem';
+      const ano = d.getFullYear() !== hoje.getFullYear() ? ` ${d.getFullYear()}` : '';
+      return `${d.getDate()} ${MESES[d.getMonth()]}${ano}`;
+    };
     items.forEach(it => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'w-full rounded-lg border border-[#292929] bg-[#0f0f0f] px-3 py-2 text-left transition hover:border-[#3a3a3a]';
+      btn.className = 'dash-recent-item';
       const title = it.title || `Nota de ${it.day}`;
-      btn.innerHTML = `<div class="truncate text-[13px] font-medium text-[#e6e6e6]">${esc(title)}</div>
-        <div class="mt-0.5 flex items-center gap-2 text-[11px] text-[#777]"><span>${esc(it.day)}</span><span>·</span><span>${esc(it.subject||'Geral')}</span></div>`;
+      btn.title = `${title} · ${it.day}`;
+      const tit = document.createElement('span');
+      tit.className = 'dash-recent-title';
+      tit.textContent = title;
+      const meta = document.createElement('span');
+      meta.className = 'dash-recent-meta';
+      const subj = document.createElement('span');
+      subj.className = 'dash-recent-subject';
+      subj.textContent = it.subject || 'Geral';
+      const sep = document.createElement('span');
+      sep.setAttribute('aria-hidden', 'true');
+      sep.textContent = '·';
+      const data = document.createElement('span');
+      data.textContent = fmtDia(it);
+      meta.append(subj, sep, data);
+      btn.append(tit, meta);
       btn.addEventListener('click', () => {
-        // abrir via paleta global para navegar de forma consistente
-        const input = document.getElementById('global-search');
-        if (window.NotasPro?.abrirPaleta) { window.NotasPro.abrirPaleta(); if (input) { input.value = it.title || it.day; input.dispatchEvent(new Event('input',{bubbles:true})); } }
+        if (window.StudyJournal?.abrirDia) window.StudyJournal.abrirDia(it.day);
+        else if (window.NotasPro?.abrirPaleta) window.NotasPro.abrirPaleta();
       });
       box.append(btn);
     });
@@ -164,8 +201,7 @@
     const el = $('#tasks-note-context');
     if (!el) return;
     const ctx = currentNoteContext();
-    const label = ctx.noteTitle ? `Nota atual: ${ctx.noteTitle}` : `Nota do dia ${ctx.noteDay}`;
-    el.textContent = `${label} · tarefas integradas`;
+    el.textContent = ctx.noteTitle ? `Ligadas a: ${ctx.noteTitle}` : 'Associadas à nota atual';
   }
 
   function bindNoteToTask() {
@@ -193,7 +229,7 @@
       // feedback discreto
       if (window.toast) window.toast('Tarefa associada à nota atual. Confirma em "Adicionar tarefa".', 'info');
       const hint = $('#tasks-note-context');
-      if (hint) hint.textContent = 'Pronto para adicionar tarefa ligada à nota atual';
+      if (hint) hint.textContent = 'Tarefa pronta — confirma para adicionar';
     });
 
     // associação por defeito para tarefas criadas no workspace (integração sem duplicação)
@@ -239,7 +275,10 @@
     const list = $('#task-list');
     if (list && !list.dataset.swFilterObs) {
       list.dataset.swFilterObs = '1';
-      new MutationObserver(() => applyTaskFilter()).observe(list, { childList:true, subtree:true, attributes:true });
+      new MutationObserver(() => {
+        applyTaskFilter();
+        updateTasksNoteContext();
+      }).observe(list, { childList:true, subtree:true, attributes:true });
     }
     applyTaskFilter();
   }

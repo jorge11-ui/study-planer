@@ -1062,7 +1062,7 @@ async function apiLlm(req, res, url) {
 /* Só estes caminhos são públicos. Sem isto, /serve.js, /.git/config,
    /key.pem e /data/sync.json (dados pessoais) ficavam acessíveis. */
 const PUBLIC_FILES = new Set([
-    'index.html', 'app.css', 'layout.css', 'design.css',
+    'index.html', 'app.css', 'layout.css', 'design.css', 'dashboard.css',
     'manifest.webmanifest', 'sw.js', 'favicon.ico', 'robots.txt',
 ]);
 const PUBLIC_DIRS = ['src/', 'vendor/', 'icons/', 'data/static/'];

@@ -1287,64 +1287,51 @@ function renderTasks() {
         checkbox.type = 'checkbox';
         checkbox.checked = task.done;
         checkbox.ariaLabel = `Marcar "${task.text}" como concluída`;
-        checkbox.className = 'task-check h-4 w-4 shrink-0 cursor-pointer accent-brand transition';
+        checkbox.className = 'task-check dash-task-check';
         checkbox.addEventListener('change', async () => await setTaskDone(task.id, checkbox.checked));
 
         const text = document.createElement('span');
         text.textContent = task.text;
-        text.className = task.done
-            ? 'flex-1 text-sm text-faint line-through transition'
-            : 'flex-1 text-sm text-fg transition';
-
-        const chip = document.createElement('span');
-        chip.className = `chip ${SUBJECTS[task.subject] ?? SUBJECTS['Geral']}`;
-        chip.textContent = task.subject;
-
-        const catPainel = categoriaDaTarefa(task);
-        const corPainel = CATEGORIA_CORES[catPainel] || CATEGORIA_CORES.tarefa;
-        const chipCat = document.createElement('span');
-        chipCat.className = 'chip';
-        chipCat.style.background = corPainel.bg;
-        chipCat.style.color = corPainel.text;
-        chipCat.style.border = `1px solid ${corPainel.border}`;
-        chipCat.textContent = CATEGORIA_NOMES[catPainel] || catPainel;
+        text.className = 'dash-task-text';
+        text.title = task.text;
 
         const pr = task.priority || 'media';
-        const prLabel = pr === 'alta' ? 'Alta' : pr === 'baixa' ? 'Baixa' : 'Média';
-        const prStyle = pr === 'alta'
-            ? 'background:rgba(239,68,68,.14);color:#fca5a5;border:1px solid rgba(239,68,68,.35)'
-            : pr === 'baixa'
-                ? 'background:rgba(148,163,184,.12);color:#cbd5e1;border:1px solid rgba(148,163,184,.25)'
-                : 'background:rgba(245,158,11,.14);color:#fcd34d;border:1px solid rgba(245,158,11,.35)';
-        const chipPr = document.createElement('span');
-        chipPr.className = 'chip';
-        chipPr.setAttribute('style', prStyle);
-        chipPr.textContent = prLabel;
+        const prLabel = pr === 'alta' ? 'Prioridade alta' : pr === 'baixa' ? 'Prioridade baixa' : 'Prioridade média';
+        const prShort = pr === 'alta' ? 'Alta' : pr === 'baixa' ? 'Baixa' : 'Média';
+        const priority = document.createElement('span');
+        priority.className = `dash-task-priority is-${pr}`;
+        priority.textContent = prShort;
+        priority.title = prLabel;
 
-        const chipsRow = document.createElement('div');
-        chipsRow.className = 'flex flex-wrap gap-1.5';
-        chipsRow.append(chip, chipCat, chipPr);
+        const meta = document.createElement('span');
+        meta.className = 'dash-task-meta';
+        meta.append(priority);
+
         if (task.noteTitle || task.noteDay) {
-            const chipNote = document.createElement('span');
-            chipNote.className = 'chip';
-            chipNote.setAttribute('style', 'background:rgba(59,130,246,.12);color:#93c5fd;border:1px solid rgba(59,130,246,.25)');
-            chipNote.textContent = task.noteTitle ? `Nota: ${String(task.noteTitle).slice(0,18)}` : 'Nota';
-            chipNote.title = task.noteTitle ? `Associada à nota: ${task.noteTitle}` : 'Associada à nota do dia';
-            chipsRow.append(chipNote);
+            const noteLink = document.createElement('span');
+            noteLink.className = 'dash-task-note-link';
+            noteLink.title = task.noteTitle ? `Associada à nota: ${task.noteTitle}` : 'Associada à nota do dia';
+            const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            icon.setAttribute('class', 'icon');
+            const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+            use.setAttribute('href', '#i-file-text');
+            icon.append(use);
+            const label = document.createElement('span');
+            label.textContent = task.noteTitle ? String(task.noteTitle).slice(0, 22) : 'Nota';
+            noteLink.append(icon, label);
+            meta.append(noteLink);
         }
 
         const body = document.createElement('div');
-        body.className = 'flex min-w-0 flex-1 flex-col gap-1.5';
-        const line = document.createElement('div');
-        line.className = 'flex items-start gap-2.5';
-        line.append(checkbox, text);
-        body.append(line, chipsRow);
+        body.className = 'dash-task-body';
+        body.append(text, meta);
 
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.ariaLabel = `Apagar tarefa: ${task.text}`;
-        remove.innerHTML = '<svg class="icon h-4 w-4"><use href="#i-trash"/></svg>';
-        remove.className = 'task-remove shrink-0 rounded-lg p-1 text-faint opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100 hover:bg-surface-3 hover:text-subject-rose focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-subject-rose';
+        remove.title = 'Apagar tarefa';
+        remove.innerHTML = '<svg class="icon"><use href="#i-trash"/></svg>';
+        remove.className = 'task-remove';
         remove.addEventListener('click', async () => {
             tasks = tasks.filter((t) => t.id !== task.id);
             await syncTasks();
@@ -1353,11 +1340,11 @@ function renderTasks() {
         });
 
         const li = document.createElement('li');
-        li.className = 'task-item group flex items-start gap-3 rounded-xl border border-line-soft bg-surface-2 p-3 transition hover:border-line';
+        li.className = `task-item dash-task-item${task.done ? ' is-done' : ''}`;
         if (task.noteDay) li.dataset.noteDay = String(task.noteDay);
         if (task.noteTitle) li.dataset.noteTitle = String(task.noteTitle);
         if (task.noteSubject) li.dataset.noteSubject = String(task.noteSubject);
-        li.append(body, remove);
+        li.append(checkbox, body, remove);
         els.taskList.append(li);
     });
 
@@ -3907,6 +3894,7 @@ async function loadDay() {
     await limparBlocosEstudoGerados();
     renderStreak();
     renderSessionTimer();
+    document.dispatchEvent(new CustomEvent('study-journal:day-loaded', { detail: { day: dayKey(selected) } }));
 
     if (currentView === 'calendario') renderCalendar();
     if (currentView === 'disciplinas') renderSubjects();
@@ -4927,6 +4915,7 @@ function configurePublicGist() {
 
 window.StudyJournal = {
     abrirDia: abrirDiaChave,
+    diaAtual: () => dayKey(selected),
     adicionarANotas,
     irAExames() { showView('exames'); },
     irAPainel() { showView('painel'); },

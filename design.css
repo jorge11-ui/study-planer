@@ -5300,6 +5300,263 @@ dialog::backdrop {
     background: transparent;
 }
 
+/* Compact Exam Center overview */
+#view-exames .ex-compact-hero {
+    min-height: 58px;
+}
+#view-exames .ex-compact-hero .ex-title span {
+    color: #777ce0;
+}
+#view-exames .ex-next-exam {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-width: 280px;
+}
+#view-exames .ex-next-exam > div {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+#view-exames .ex-next-exam small {
+    color: #85858e;
+    font-size: 10px;
+}
+#view-exames .ex-next-exam strong {
+    font-size: 12px;
+}
+#view-exames .ex-next-exam b {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    margin-left: auto;
+    font-size: 24px;
+}
+#view-exames .ex-next-exam b small {
+    font-size: 10px;
+}
+#view-exames .ex-settings-icon {
+    width: 32px;
+    height: 32px;
+    border: 1px solid #29292e;
+    border-radius: 7px;
+    background: #19191c;
+    color: #a6a6af;
+    cursor: pointer;
+}
+#view-exames .ex-summary-strip {
+    min-height: 86px;
+    display: grid;
+    grid-template-columns: 1.25fr repeat(4, 1fr);
+    align-items: center;
+    border: 1px solid #29292e;
+    border-radius: 8px;
+    background: #19191c;
+}
+#view-exames .ex-summary-strip > div {
+    min-height: 50px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 16px;
+    border-right: 1px solid #29292e;
+}
+#view-exames .ex-summary-strip > div:last-child {
+    border-right: 0;
+}
+#view-exames .ex-summary-strip > div:not(.ex-summary-main) {
+    flex-wrap: wrap;
+    align-content: center;
+}
+#view-exames .ex-summary-strip strong {
+    font-size: 20px;
+    line-height: 1;
+}
+#view-exames .ex-summary-strip small {
+    width: 100%;
+    color: #85858e;
+    font-size: 10px;
+}
+#view-exames .ex-summary-main > div:last-child {
+    flex: 1;
+}
+#view-exames .ex-summary-main .ex-bar {
+    width: 100%;
+    max-width: 150px;
+    height: 4px;
+}
+#view-exames .ex-summary-icon {
+    width: 26px;
+    height: 26px;
+    display: inline-grid;
+    place-items: center;
+    border-radius: 50%;
+    background: #24262d;
+    color: #9da7ba;
+    font-size: 12px;
+}
+#view-exames .ex-summary-ok,
+#view-exames .ex-summary-review {
+    color: #777ce0;
+    background: rgba(119,124,224,.14);
+}
+#view-exames .ex-ring {
+    --pct: 0;
+    width: 48px;
+    height: 48px;
+    display: grid;
+    place-items: center;
+    flex: 0 0 48px;
+    border-radius: 50%;
+    background: conic-gradient(#777ce0 calc(var(--pct)*1%), #303136 0);
+    position: relative;
+}
+#view-exames .ex-ring::after {
+    content: "";
+    position: absolute;
+    inset: 5px;
+    border-radius: 50%;
+    background: #19191c;
+}
+#view-exames .ex-ring span {
+    position: relative;
+    z-index: 1;
+    font-size: 12px;
+    font-weight: 700;
+}
+#view-exames .ex-progress-panel {
+    grid-column: span 7;
+}
+#view-exames .ex-recommendations-panel {
+    grid-column: span 5;
+}
+#view-exames .ex-progress-panel,
+#view-exames .ex-recommendations-panel,
+#view-exames .ex-history-panel,
+#view-exames .ex-attention-panel {
+    min-height: 0;
+}
+#view-exames .ex-subject-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0,1fr));
+    gap: 4px 18px;
+}
+#view-exames .ex-subject-progress {
+    padding: 5px 0;
+}
+#view-exames .ex-subject-progress > div:first-child {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 5px;
+}
+#view-exames .ex-subject-progress strong {
+    color: #d7d9df;
+}
+#view-exames .ex-today-plan {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid #29292e;
+}
+#view-exames .ex-focus-feature {
+    min-height: 118px;
+    padding: 12px 14px;
+    border: 1px solid #29292e;
+    background: #151619;
+}
+#view-exames .ex-focus-feature h4 {
+    margin: 8px 0 3px;
+    font-size: 16px;
+}
+#view-exames .ex-focus-feature p {
+    margin: 0 0 9px;
+    font-size: 11px;
+}
+#view-exames .ex-recommendation-row {
+    display: grid;
+    grid-template-columns: minmax(140px,1fr) 52px 42px auto;
+    align-items: center;
+    gap: 8px;
+    min-height: 54px;
+    border-bottom: 1px solid #29292e;
+}
+#view-exames .ex-recommendation-row:last-child {
+    border-bottom: 0;
+}
+#view-exames .ex-recommendation-topic {
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: #e8e8ec;
+    text-align: left;
+    cursor: pointer;
+}
+#view-exames .ex-recommendation-topic span,
+#view-exames .ex-recommendation-topic strong,
+#view-exames .ex-recommendation-topic small {
+    display: block;
+}
+#view-exames .ex-recommendation-topic strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+}
+#view-exames .ex-recommendation-topic small,
+#view-exames .ex-recommendation-duration,
+#view-exames .ex-recommendation-priority {
+    color: #85858e;
+    font-size: 10px;
+}
+#view-exames .ex-recommendation-priority {
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: #22232a;
+}
+#view-exames .ex-history-panel {
+    grid-column: span 7;
+}
+#view-exames .ex-attention-panel {
+    grid-column: span 5;
+}
+#view-exames .ex-history-row {
+    min-height: 38px;
+    align-items: center;
+}
+#view-exames .ex-attention-topic {
+    width: 100%;
+    min-height: 38px;
+    display: grid;
+    grid-template-columns: minmax(0,1fr) auto 42px;
+    align-items: center;
+    gap: 8px;
+    border: 0;
+    border-bottom: 1px solid #29292e;
+    background: transparent;
+    color: #e8e8ec;
+    text-align: left;
+    cursor: pointer;
+}
+#view-exames .ex-attention-topic small {
+    color: #85858e;
+}
+#view-exames .ex-attention-topic b {
+    color: #777ce0;
+    text-align: right;
+}
+
+@media (max-width: 900px) {
+    #view-exames .ex-next-exam { min-width: 0; }
+    #view-exames .ex-summary-strip { grid-template-columns: repeat(2,1fr); }
+    #view-exames .ex-summary-strip > div { border-bottom: 1px solid #29292e; }
+    #view-exames .ex-progress-panel,
+    #view-exames .ex-recommendations-panel,
+    #view-exames .ex-history-panel,
+    #view-exames .ex-attention-panel { grid-column: span 12; }
+}
+
 /* Smart study recommendations */
 #view-exames .ex-smart-recommendations,
 #view-exames .ex-recommendations {
@@ -5561,6 +5818,374 @@ dialog::backdrop {
 #view-exames .ex-recommendation-menu-list button:hover {
     background: #202024;
     color: #ededf0;
+}
+
+/* Compact secondary tabs */
+#view-exames [data-exame-panel="plan"],
+#view-exames [data-exame-panel="contents"],
+#view-exames [data-exame-panel="materials"],
+#view-exames [data-exame-panel="review"] {
+    max-width: 1440px;
+}
+
+#view-exames .ex-planner-config {
+    padding: 14px;
+}
+
+#view-exames .ex-planner-config .ex-form-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(150px, 1fr)) auto;
+    align-items: end;
+    gap: 10px;
+    margin: 8px 0;
+}
+
+#view-exames .ex-plan-config-note {
+    padding-bottom: 9px;
+}
+
+#view-exames .ex-plan-range-tabs,
+#view-exames .ex-view-toggle {
+    display: inline-flex;
+    gap: 3px;
+    padding: 3px;
+    border: 1px solid #29292e;
+    border-radius: 7px;
+    background: #151619;
+}
+
+#view-exames .ex-plan-range-tabs button,
+#view-exames .ex-view-toggle button {
+    min-height: 30px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: #85858e;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+#view-exames .ex-plan-range-tabs button[aria-pressed="true"],
+#view-exames .ex-view-toggle button[aria-pressed="true"],
+#view-exames .ex-view-toggle .is-active {
+    background: #26272d;
+    color: #f7f8f8;
+}
+
+#view-exames .ex-plan-list,
+#view-exames .ex-week-roadmap {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+#view-exames .ex-plan-entry {
+    min-width: 0;
+    min-height: 150px;
+    padding: 10px;
+    border: 1px solid #29292e;
+    border-radius: 8px;
+    background: #151619;
+}
+
+#view-exames .ex-plan-entry-head {
+    gap: 5px;
+}
+
+#view-exames .ex-plan-entry strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#view-exames .ex-plan-entry p {
+    min-height: 28px;
+    font-size: 11px;
+}
+
+#view-exames .ex-plan-method-details {
+    max-height: 44px;
+    overflow: hidden;
+    color: #85858e;
+    font-size: 10px;
+}
+
+#view-exames .ex-plan-day {
+    border: 1px solid #29292e;
+    border-radius: 8px;
+    background: #151619;
+}
+
+#view-exames .ex-plan-day header {
+    display: flex;
+    justify-content: space-between;
+    padding: 8px 10px;
+    border-bottom: 1px solid #29292e;
+}
+
+#view-exames .ex-plan-day > div {
+    padding: 8px;
+}
+
+#view-exames .ex-form-grid {
+    display: grid;
+    gap: 7px;
+}
+
+#view-exames .ex-form-topics,
+#view-exames .ex-form-mats,
+#view-exames .ex-form-sess,
+#view-exames .ex-form-issues {
+    grid-template-columns: repeat(4, minmax(120px, 1fr));
+    align-items: end;
+}
+
+#view-exames .ex-form-topics {
+    grid-template-columns: repeat(6, minmax(100px, 1fr));
+}
+
+#view-exames .ex-toolbar {
+    display: grid;
+    grid-template-columns: minmax(180px, 1fr) repeat(3, minmax(150px, .55fr));
+    gap: 7px;
+    align-items: center;
+}
+
+#view-exames .ex-toolbar-between {
+    display: flex;
+    justify-content: space-between;
+}
+
+#view-exames .ex-week-nav {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+#view-exames .ex-disc-block {
+    margin: 0;
+}
+
+#view-exames .ex-disc-head {
+    min-height: 42px;
+    align-items: center;
+}
+
+#view-exames .ex-disc-content {
+    max-height: 520px;
+    overflow: auto;
+}
+
+#view-exames .ex-curriculum-group {
+    padding: 0;
+}
+
+#view-exames .ex-curriculum-group > summary {
+    min-height: 38px;
+}
+
+#view-exames .ex-topic-row {
+    min-height: 48px;
+}
+
+#view-exames .ex-board {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+}
+
+#view-exames .ex-board-hint {
+    grid-column: 1 / -1;
+}
+
+#view-exames .ex-board-group {
+    max-height: 620px;
+    overflow: auto;
+    border: 1px solid #29292e;
+    border-radius: 8px;
+    background: #151619;
+}
+
+#view-exames .ex-board-card {
+    min-height: 94px;
+    margin: 6px;
+    border: 1px solid #29292e;
+    border-radius: 7px;
+    background: #19191c;
+}
+
+#view-exames .ex-row {
+    min-height: 52px;
+}
+
+#view-exames .ex-mats-toolbar {
+    grid-template-columns: minmax(220px, 1fr) repeat(3, minmax(140px, .5fr));
+}
+
+#view-exames .ex-review-workspace-head {
+    min-height: 58px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+#view-exames .ex-review-workspace-head h2 {
+    margin: 0;
+    font-size: 20px;
+}
+
+#view-exames .ex-review-stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border: 1px solid #29292e;
+    border-radius: 8px;
+    background: #19191c;
+}
+
+#view-exames .ex-review-stats > div {
+    min-height: 68px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 0 16px;
+    border-right: 1px solid #29292e;
+}
+
+#view-exames .ex-review-stats > div:last-child {
+    border-right: 0;
+}
+
+#view-exames .ex-review-stats strong {
+    font-size: 21px;
+}
+
+#view-exames .ex-review-stats span {
+    color: #85858e;
+    font-size: 11px;
+}
+
+#view-exames .ex-review-agenda,
+#view-exames .ex-review-list-section {
+    border: 1px solid #29292e;
+    border-radius: 8px;
+    background: #19191c;
+}
+
+#view-exames .ex-review-agenda-tabs {
+    display: flex;
+    gap: 4px;
+    padding: 8px 10px 0;
+}
+
+#view-exames .ex-review-agenda-tabs button {
+    height: 30px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #85858e;
+    font-size: 11px;
+}
+
+#view-exames .ex-review-agenda-tabs button.is-active {
+    background: #26272d;
+    color: #f7f8f8;
+}
+
+#view-exames .ex-review-agenda-list {
+    max-height: 260px;
+    overflow: auto;
+    padding: 6px 10px 10px;
+}
+
+#view-exames .ex-review-agenda-row {
+    min-height: 44px;
+    display: grid;
+    grid-template-columns: 82px minmax(120px, 1fr) minmax(120px, .7fr) auto;
+    align-items: center;
+    gap: 8px;
+    border-bottom: 1px solid #29292e;
+}
+
+#view-exames .ex-review-agenda-row:last-child {
+    border-bottom: 0;
+}
+
+#view-exames .ex-review-toolbar {
+    display: grid;
+    grid-template-columns: minmax(180px, 1fr) repeat(3, minmax(150px, .5fr));
+    gap: 7px;
+    padding: 10px;
+    border-bottom: 1px solid #29292e;
+}
+
+#view-exames .ex-review-toolbar label {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
+#view-exames .ex-review-record-list {
+    max-height: 380px;
+    overflow: auto;
+}
+
+#view-exames .ex-review-record-row {
+    min-height: 52px;
+}
+
+#view-exames .ex-week-grid {
+    grid-template-columns: repeat(7, minmax(110px, 1fr));
+    overflow-x: auto;
+}
+
+#view-exames .ex-week-day {
+    min-height: 220px;
+}
+
+@media (max-width: 900px) {
+    #view-exames .ex-planner-config .ex-form-grid-2,
+    #view-exames .ex-form-topics,
+    #view-exames .ex-form-mats,
+    #view-exames .ex-form-sess,
+    #view-exames .ex-form-issues,
+    #view-exames .ex-toolbar,
+    #view-exames .ex-review-toolbar {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    #view-exames .ex-plan-list,
+    #view-exames .ex-week-roadmap,
+    #view-exames .ex-board {
+        grid-template-columns: 1fr;
+    }
+    #view-exames .ex-review-agenda-row {
+        grid-template-columns: 70px minmax(120px, 1fr) auto;
+    }
+    #view-exames .ex-review-agenda-row small {
+        display: none;
+    }
+}
+
+@media (max-width: 640px) {
+    #view-exames .ex-planner-config .ex-form-grid-2,
+    #view-exames .ex-form-topics,
+    #view-exames .ex-form-mats,
+    #view-exames .ex-form-sess,
+    #view-exames .ex-form-issues,
+    #view-exames .ex-toolbar,
+    #view-exames .ex-review-toolbar,
+    #view-exames .ex-review-stats {
+        grid-template-columns: 1fr;
+    }
+    #view-exames .ex-review-stats > div {
+        border-right: 0;
+        border-bottom: 1px solid #29292e;
+    }
+    #view-exames .ex-review-workspace-head {
+        align-items: flex-start;
+        gap: 8px;
+    }
 }
 
 #view-exames .ex-empty-inline {

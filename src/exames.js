@@ -16,7 +16,7 @@ const DUVIDAS_KEY = 'study-journal-exames-duvidas';
 const EXAME_TAB_KEY = 'study-journal-exames-tab';
 const EXAME_DATA_KEY = 'study-journal-exames-data-alvo';
 
-const TABS = ['overview', 'plan', 'contents', 'review'];
+const TABS = ['overview', 'plan', 'contents', 'materials', 'review'];
 let catalog = window.__examCatalog || null;
 let catalogLoaded = !window.__examCatalogReady;
 if (window.__examCatalogReady) window.__examCatalogReady.then((d) => { catalog = d || catalog; catalogLoaded = true; });
@@ -606,7 +606,7 @@ function openSessionCompletion(session) {
 function $(sel, root=document){ return root.querySelector(sel); }
 function $all(sel, root=document){ return Array.from(root.querySelectorAll(sel)); }
 function setTab(name){
-  const aliases = { syllabus:'contents', revisions:'review', practice:'plan', analytics:'overview' };
+  const aliases = { syllabus:'contents', topics:'contents', revisions:'review', practice:'plan', materials:'materials', analytics:'overview' };
   ui.tab = TABS.includes(name) ? name : (TABS.includes(aliases[name]) ? aliases[name] : 'overview');
   try { localStorage.setItem(EXAME_TAB_KEY, ui.tab); } catch {}
   $all('[data-exame-tab]').forEach(b=>b.setAttribute('aria-selected', String(b.dataset.exameTab===ui.tab)));
@@ -748,12 +748,60 @@ function renderOverview(){
   const weekDone=state.sessions.filter(s=>s.concluida && s.data>=weekStart);
   const weekMinutes=weekDone.reduce((n,s)=>n+(Number(s.duracaoMin)||0),0);
   const weeklyTarget=state.exams.filter(e=>e.id!=='disc-geral').reduce((n,e)=>n+(Number(e.weeklyMinutes)||0),0);
+  const configuredExams=state.exams.filter(e=>e.id!=='disc-geral' && (!exam || e.id===exam.id) && e.dataExame);
+  const nextExam=configuredExams.map(e=>({ exam:e, days:daysUntil(e.dataExame) }))
+    .filter(x=>x.days!==null && x.days>=0)
+    .sort((a,b)=>a.days-b.days)[0] || null;
+  const toStudy=visibleTopics.filter(t=>t.estado==='nao_iniciado').length;
+  const weakTopics=activeFlat.slice().sort((a,b)=>Number(a.masteryPct||0)-Number(b.masteryPct||0)).slice(0,4);
+  const reviewHistory=state.reviews.filter(r=>!exam || r.disciplinaId===exam.id)
+    .slice().sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).slice(0,4);
+  const recommendationRows=recommendations.slice(0,4).map((r,index)=>{
+    const topic=r?.topic||{};
+    if(!topic.id) return '';
+    const duration=r?.suggestedDurationMin||0;
+    const activity=({theory:'Aprender',exercises:'Praticar',revision:'Rever',national_exam:'Exame nacional',practice:'Praticar'})[r?.activityType]||'Estudo';
+    return `<article class="ex-recommendation-row ${index===0?'is-featured':''}">
+      <button type="button" class="ex-recommendation-topic" data-go-topic="${esc(topic.id)}">
+        <span><strong>${esc(topic.titulo||'Tópico')}</strong><small>${esc(discLabel(topic.disciplinaId))} · ${esc(activity)}</small></span>
+      </button>
+      <span class="ex-recommendation-duration">${duration} min</span>
+      <span class="ex-recommendation-priority">${Number(r?.priority)||0}</span>
+      <button type="button" class="ex-btn ex-btn-primary ex-btn-sm" data-review-suggest="${esc(topic.id)}" data-review-method="${esc(r?.method?.id||'')}" ${r?.blocked?'disabled':''}>${index===0?'Estudar':'Revisar'}</button>
+    </article>`;
+  }).join('');
+  const subjectRows=state.exams.filter(e=>e.id!=='disc-geral' && (!exam || e.id===exam.id)).map(e=>{
+    const topics=allTopicsFlat().filter(t=>t.disciplinaId===e.id);
+    const pct=topics.length?Math.round(topics.filter(t=>t.estado!=='nao_iniciado').length/topics.length*100):0;
+    return `<div class="ex-subject-progress"><div><span>${esc(e.nome)}</span><strong>${pct}%</strong></div><div class="ex-bar"><div style="width:${pct}%;background:${esc(e.cor||'#777ce0')}"></div></div></div>`;
+  }).join('');
   wrap.innerHTML = `
-    <header class="ex-hero"><div><span class="ex-eyebrow">STUDY JOURNAL / EXAM CENTER</span><h2 class="ex-title">O teu espaço de preparação</h2><p class="ex-sub">Uma visão clara do progresso, das prioridades e do próximo passo.</p></div><div class="ex-hero-actions"><button type="button" class="ex-btn" data-settings-open>Configurar exames</button><button type="button" class="ex-btn ex-btn-primary" data-generate-plan>Atualizar plano</button></div></header>
-    <section class="ex-overview-section"><div class="ex-section-head"><div><span class="ex-eyebrow">CALENDÁRIO</span><h3>Contagem decrescente</h3></div><span class="ex-muted-sm">Datas e objetivos nas configurações</span></div><div class="ex-grid-countdowns">${examsHtml || '<p class="ex-muted">Sem exames configurados.</p>'}</div></section>
-    <section class="ex-overview-section ex-learning-strip"><div class="ex-section-head"><div><span class="ex-eyebrow">PROGRESSO GLOBAL</span><h3>Aprendizagem</h3></div></div><div class="ex-learning-grid"><div><strong>${prog.pct}%</strong><span>Matéria estudada</span><div class="ex-bar"><div style="width:${prog.pct}%"></div></div></div><div><strong>${prog.mastery||0}%</strong><span>Domínio estimado</span></div><div><strong>${prog.studied}<small> / ${prog.total}</small></strong><span>Tópicos iniciados</span></div><div><strong>${revs}</strong><span>Revisões pendentes</span></div></div></section>
-    <div class="ex-overview-grid ex-overview-main"><section class="ex-card ex-focus-card"><div class="ex-section-head"><div><span class="ex-eyebrow">PRÓXIMA MELHOR AÇÃO</span><h3>Today's Focus</h3></div><button type="button" class="ex-btn ex-btn-sm" data-open-tab="plan">Ver planeador</button></div>${focus?`<div class="ex-focus-feature"><div class="ex-focus-meta"><span>${esc(discLabel(focus.disciplinaId))}</span><span>${focus.durationMin} min</span><span>Prioridade ${focus.priority}/100</span>${focus.method?`<span>${esc(focus.method.label)}</span>`:''}</div><h4>${esc(topicLabel(focus.topicId)||'Tópico de estudo')}</h4><p>${esc(focus.objective||'Consolidar a matéria e registar o resultado da sessão.')}</p>${focus.method?.prompt?`<p class="ex-focus-prompt">${esc(focus.method.prompt)}</p>`:''}<button type="button" class="ex-btn ex-btn-primary" data-plan-start="${esc(focus.id)}">Iniciar sessão <span aria-hidden="true">→</span></button></div><div class="ex-focus-queue-list">${dailyHtml}</div>`:'<div class="ex-empty">Sem sessões recomendadas para hoje. Atualiza o plano ou revê as configurações.</div>'}</section><section class="ex-card ex-recommendations"><div class="ex-section-head"><div><span class="ex-eyebrow">PRÓXIMOS PASSOS</span><h3>Recomendações</h3></div><button type="button" class="ex-btn ex-btn-sm" data-open-tab="syllabus">Explorar</button></div><div class="ex-attention-list">${attentionHtml}</div></section></div>
-    <div class="ex-overview-grid ex-overview-bottom"><section class="ex-card"><div class="ex-section-head"><div><span class="ex-eyebrow">ESTA SEMANA</span><h3>Weekly Progress</h3></div><button type="button" class="ex-btn ex-btn-sm" data-open-tab="plan">Planeador</button></div><div class="ex-weekly-metrics"><div><strong>${weekDone.length}</strong><span>sessões concluídas</span></div><div><strong>${Math.floor(weekMinutes/60)}h ${weekMinutes%60}m</strong><span>tempo estudado</span></div><div><strong>${Math.floor(weeklyTarget/60)}h</strong><span>objetivo semanal</span></div><div><strong>${state.activePlan?.week?.flatMap(d=>d.items||[]).length||0}</strong><span>sessões planeadas</span></div></div>${bySubject}</section><section class="ex-card ex-continue"><div class="ex-section-head"><div><span class="ex-eyebrow">RETOMAR</span><h3>Último tópico</h3></div></div>${lastTopic?`<div class="ex-continue-row"><div><div class="ex-continue-title">${esc(lastTopic.titulo)}</div><div class="ex-muted-sm">${esc(discLabel(lastTopic.disciplinaId))} · ${esc(topicStatusLabel(lastTopic.estado))}</div></div><button type="button" class="ex-btn ex-btn-primary" data-go-topic="${esc(lastTopic.id)}">Continuar</button></div>`:'<p class="ex-muted">A tua atividade recente aparecerá aqui.</p>'}</section></div>
+    <header class="ex-hero ex-compact-hero"><div><h2 class="ex-title">Preparação para <span>Exames</span></h2><p class="ex-sub">Organiza o teu estudo e acompanha o teu progresso.</p></div><div class="ex-next-exam">${nextExam?`<div><small>Próximo exame</small><strong>${esc(nextExam.exam.nome)}</strong></div><b>${nextExam.days}<small>dias</small></b>`:`<div><small>Próximo exame</small><strong>${exam?esc(exam.nome):'Sem exame próximo'}</strong></div><b>—<small>dias</small></b>`}<button type="button" class="ex-settings-icon" data-settings-open title="Configurar exames" aria-label="Configurar exames">⚙</button></div></header>
+    <section class="ex-summary-strip" aria-label="Resumo da preparação">
+      <div class="ex-summary-main"><div class="ex-ring" style="--pct:${prog.pct}"><span>${prog.pct}%</span></div><div><small>Progresso global</small><div class="ex-bar"><div style="width:${prog.pct}%"></div></div></div></div>
+      <div><span class="ex-summary-icon ex-summary-ok">✓</span><strong>${prog.done}</strong><small>Tópicos concluídos</small></div>
+      <div><span class="ex-summary-icon">◷</span><strong>${toStudy}</strong><small>Por estudar</small></div>
+      <div><span class="ex-summary-icon ex-summary-review">↻</span><strong>${revs}</strong><small>Para rever</small></div>
+      <div><span class="ex-summary-icon">▣</span><strong>${nextExam?nextExam.days:'—'}</strong><small>Próximo exame</small></div>
+    </section>
+    <div class="ex-overview-grid ex-overview-main">
+      <section class="ex-card ex-progress-panel">
+        <div class="ex-section-head"><h3>Progresso por disciplina</h3><button type="button" class="ex-btn ex-btn-sm" data-open-tab="contents">Ver tópicos</button></div>
+        <div class="ex-subject-list">${subjectRows||'<p class="ex-empty">Sem disciplinas configuradas.</p>'}</div>
+        <div class="ex-today-plan">
+          <div class="ex-section-head"><h3>Plano de estudo de hoje</h3><button type="button" class="ex-btn ex-btn-sm" data-open-tab="plan">Ver plano completo</button></div>
+          ${focus?`<div class="ex-focus-feature"><div class="ex-focus-meta"><span>${esc(discLabel(focus.disciplinaId))}</span><span>${focus.durationMin} min</span></div><h4>${esc(topicLabel(focus.topicId)||'Tópico de estudo')}</h4><p>${esc(focus.objective||'Consolidar a matéria e registar o resultado da sessão.')}</p><button type="button" class="ex-btn ex-btn-primary" data-plan-start="${esc(focus.id)}">Continuar o estudo</button></div>`:'<div class="ex-empty">Sem sessões recomendadas para hoje.</div>'}
+        </div>
+      </section>
+      <section class="ex-card ex-recommendations-panel">
+        <div class="ex-section-head"><h3>Recomendações inteligentes</h3><button type="button" class="ex-btn ex-btn-sm" data-open-tab="contents">Ver todos os tópicos</button></div>
+        ${recommendationRows?`<div class="ex-recommendation-list">${recommendationRows}</div>`:'<div class="ex-empty ex-empty-inline">Sem sugestões neste momento.</div>'}
+      </section>
+    </div>
+    <div class="ex-overview-grid ex-overview-bottom">
+      <section class="ex-card ex-history-panel"><div class="ex-section-head"><h3>Histórico de revisões</h3><button type="button" class="ex-btn ex-btn-sm" data-open-tab="review">Ver histórico</button></div>${reviewHistory.length?`<div class="ex-list">${reviewHistory.map(r=>`<div class="ex-history-row"><strong>${esc(topicLabel(r.topicId)||'Revisão')}</strong><span>${esc(fmtDate(r.date))}</span></div>`).join('')}</div>`:'<p class="ex-muted">Ainda não existem revisões registadas.</p>'}</section>
+      <section class="ex-card ex-attention-panel"><div class="ex-section-head"><h3>Tópicos que precisam de atenção</h3><button type="button" class="ex-btn ex-btn-sm" data-open-tab="contents">Abrir tópicos</button></div>${weakTopics.length?`<div class="ex-list">${weakTopics.map(t=>`<button type="button" class="ex-attention-topic" data-go-topic="${esc(t.id)}"><span>${esc(t.titulo)}</span><small>${esc(discLabel(t.disciplinaId))}</small><b>${Number(t.masteryPct)||0}%</b></button>`).join('')}</div>`:'<p class="ex-muted">Sem tópicos a destacar.</p>'}</section>
+    </div>
     <dialog class="ex-dialog ex-settings-dialog" data-exam-settings><form class="ex-dialog-inner"><div class="ex-dialog-head"><div><h3>Configurações dos exames</h3><p>Define datas, objetivos e tempo semanal por disciplina.</p></div><button type="button" class="ex-btn ex-btn-sm" data-settings-close>Fechar</button></div><div class="ex-dialog-body ex-settings-list">${state.exams.filter(e=>e.id!=='disc-geral').map(e=>`<section class="ex-settings-row"><div class="ex-count-name" style="--ex-accent:${esc(e.cor||'#7AA7D9')}">${esc(e.nome)}</div><label class="ex-label">Data do exame<input type="date" class="ex-input" data-exam-date="${esc(e.id)}" value="${esc(e.dataExame||'')}"></label><label class="ex-label">Objetivo (%)<input type="number" min="0" max="100" class="ex-input" data-exam-goal="${esc(e.id)}" value="${Number(e.goal)||80}"></label><label class="ex-label">Minutos por semana<input type="number" min="0" max="1680" step="30" class="ex-input" data-exam-time="${esc(e.id)}" value="${Number(e.weeklyMinutes)||300}"></label></section>`).join('')}</div></form></dialog>`;
 
   $all('[data-exam-date]', wrap).forEach(inp=>{
@@ -1947,6 +1995,8 @@ function renderBadges(){
   const set = (name, val)=>{ const b=document.querySelector(`[data-exame-badge="${name}"]`); if(!b) return; if(!val){b.hidden=true;} else {b.hidden=false; b.textContent=String(val);} };
   set('plan', state.sessions.filter(s=>!s.concluida).length || '');
   set('syllabus', prog.pending || '');
+  set('contents', prog.pending || '');
+  set('materials', mats || '');
   set('revisions', revs || '');
 }
 
@@ -2012,14 +2062,13 @@ function renderAll(){
   renderRevisaoCompact();
   renderDuvidasErrosCompact();
   renderPractice();
-  renderAnalytics();
   renderBadges();
 }
 
 function lerTabGuardada(){
   try {
     const v=localStorage.getItem(EXAME_TAB_KEY);
-    const aliases={syllabus:'contents',revisions:'review',practice:'plan',analytics:'overview'};
+    const aliases={syllabus:'contents',topics:'contents',revisions:'review',practice:'plan',materials:'materials',analytics:'overview'};
     return TABS.includes(v)?v:(TABS.includes(aliases[v])?aliases[v]:'overview');
   } catch { return 'overview'; }
 }

@@ -17,7 +17,8 @@
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 5.5A1.5 1.5 0 0 1 5.5 4H10a2 2 0 0 1 2 2 2 2 0 0 1 2-2h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14a2 2 0 0 0-2 2 2 2 0 0 0-2-2H5.5A1.5 1.5 0 0 1 4 18.5z' fill='%23a24f36'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="app.css?v=11">
     <link rel="stylesheet" href="layout.css?v=13">
-    <link rel="stylesheet" href="design.css?v=21">
+    <link rel="stylesheet" href="design.css?v=23">
+    <link rel="stylesheet" href="dashboard.css?v=2">
     <link rel="stylesheet" href="vendor/katex/katex.min.css">
 </head>
 <body class="min-h-screen bg-canvas font-sans text-fg antialiased">
@@ -315,8 +316,7 @@
     <div class="sj-main">
         <header class="sj-topbar">
             <div class="sj-topbar-title">
-                <svg class="icon"><use href="#i-panel"/></svg>
-                <span>StudyJournal</span>
+                <span class="sj-crumb-root">StudyJournal</span>
                 <span class="sep">/</span>
                 <span id="page-title" class="sub">Painel</span>
             </div>
@@ -336,306 +336,266 @@
                     <svg class="icon"><use href="#i-settings"/></svg>
                 </button>
                 <div class="sj-daynav">
-                    <button id="day-prev" type="button" aria-label="Dia anterior">
+                    <button id="day-prev" type="button" aria-label="Dia anterior" title="Dia anterior">
                         <svg class="icon"><use href="#i-chevron-left"/></svg>
                     </button>
                     <span class="sj-daynav-label">
-                        <span id="current-date" class="hidden sm:inline">—</span>
-                        <span id="current-date-short" class="sm:hidden">—</span>
+                        <span id="current-date" class="dash-date-full">—</span>
+                        <span id="current-date-short" class="dash-date-short">—</span>
                     </span>
-                    <button id="day-next" type="button" aria-label="Dia seguinte">
+                    <button id="day-next" type="button" aria-label="Dia seguinte" title="Dia seguinte">
                         <svg class="icon"><use href="#i-chevron-right"/></svg>
                     </button>
                     <span id="sync-dot" class="bg-faint" title="Sync: por verificar"></span>
                 </div>
-                <span class="sj-streak" title="Sequência de estudo">
-                    <svg class="icon"><use href="#i-flame"/></svg>
-                    <strong id="streak-num">0</strong><span>dias</span>
-                    <span id="streak-best" class="hidden xl:inline"></span>
-                </span>
-                <span class="sj-avatar" aria-hidden="true"><svg class="icon"><use href="#i-user"/></svg></span>
             </div>
         </header>
 
         <main class="sj-content">
 
         <!-- ══ Vista: Painel ══ -->
-        <div id="view-painel" data-panel="painel" class="sj-dash">
-            <header class="dash-head">
-                <div>
-                    <p class="dash-kicker">Centro de controlo</p>
-                    <h1 id="dash-greeting" class="dash-title">Bom dia</h1>
-                    <p class="dash-sub">
-                        <span id="dash-date-label">—</span>
-                        <span class="sep">·</span>
-                        <span id="dash-summary">A carregar o teu dia…</span>
-                    </p>
+        <div id="view-painel" data-panel="painel" class="sj-dash dash-v2">
+            <header class="dash-welcome">
+                <div class="dash-welcome-copy">
+                    <h1 id="dash-greeting" class="dash-welcome-title">Bom dia</h1>
+                    <p class="dash-welcome-date"><span id="dash-date-label">—</span></p>
                 </div>
-                <div class="dash-actions">
-                    <button id="dash-new-task" type="button" class="btn-soft">
-                        <svg class="icon h-3.5 w-3.5"><use href="#i-plus"/></svg><span>Nova tarefa</span>
+                <div class="dash-welcome-actions">
+                    <button id="dash-new-task" type="button" class="dash-btn dash-btn-ghost">
+                        <svg class="icon"><use href="#i-plus"/></svg><span>Nova tarefa</span>
                     </button>
-                    <button id="dash-new-note" type="button" class="btn-primary">
-                        <svg class="icon h-3.5 w-3.5"><use href="#i-pencil"/></svg><span>Nova nota</span>
+                    <button id="dash-new-note" type="button" class="dash-btn dash-btn-primary">
+                        <svg class="icon"><use href="#i-pencil"/></svg><span>Nova nota</span>
                     </button>
                 </div>
             </header>
 
-            <div class="dash-grid">
-                <!-- A. Tarefas + Notas -->
-                <section class="dash-card dash-workspace" aria-label="Tarefas e notas do dia">
-                    <div class="dash-workspace-split">
-                        <!-- Notas -->
-                        <div class="dash-notes">
-                            <div class="dash-head-row">
-                                <div class="min-w-0 flex-1">
-                                    <label for="note-title" class="sr-only">Nota diária</label>
-                                    <input id="note-title" type="text" placeholder="Título da nota…" autocomplete="off" class="dash-note-title">
-                                    <div class="dash-meta-row">
-                                        <label class="sr-only" for="note-subject">Disciplina</label>
-                                        <select id="note-subject" aria-label="Disciplina da nota">
-                                            <option value="Geral">Geral</option>
-                                            <option>Matemática A</option>
-                                            <option>FQA</option>
-                                            <option>Português</option>
-                                            <option>Biologia</option>
-                                            <option>Aplicações Informáticas (A.I.)</option>
-                                            <option>Hobbies</option>
-                                        </select>
-                                        <label class="sr-only" for="note-category">Categoria</label>
-                                        <select id="note-category" aria-label="Categoria da nota">
-                                            <option value="resumo">Resumo</option>
-                                            <option value="aula">Aula</option>
-                                            <option value="exercicios">Exercícios</option>
-                                        </select>
-                                        <label class="sr-only" for="note-exam-topic">Tópico de exame</label>
-                                        <select id="note-exam-topic" aria-label="Tópico de exame" style="max-width:190px">
-                                            <option value="">Tópico de exame</option>
-                                        </select>
-                                        <button id="note-history-quick" type="button" class="btn-soft" title="Notas anteriores">Notas anteriores</button>
-                                    </div>
-                                </div>
-                                <div class="flex items-center gap-2">
-                                    <span id="save-status" class="text-[11px] text-faint">Guardado</span>
-                                    <button id="notes-history-toggle" type="button" class="icon-btn" title="Histórico / pesquisar">
-                                        <svg class="icon h-4 w-4"><use href="#i-search"/></svg>
-                                    </button>
-                                </div>
-                            </div>
-
-                            <div role="toolbar" aria-label="Formatação Markdown" class="dash-toolbar">
-                                <button type="button" data-md="bold" title="Negrito (Ctrl+B)"><svg class="icon"><use href="#i-bold"/></svg></button>
-                                <button type="button" data-md="italic" title="Itálico (Ctrl+I)"><svg class="icon"><use href="#i-italic"/></svg></button>
-                                <button type="button" data-md="math" title="Inserir fórmula LaTeX" aria-label="Inserir fórmula LaTeX">Σx</button>
-                                <button type="button" data-md="list" title="Lista"><svg class="icon"><use href="#i-list"/></svg></button>
-                                <button type="button" data-md="code" title="Código"><svg class="icon"><use href="#i-code"/></svg></button>
-                                <span class="toolbar-sep"></span>
-                                <button type="button" data-template="resumo">Resumo</button>
-                                <button type="button" data-template="aula">Aula</button>
-                                <button type="button" data-template="exercicios">Exerc.</button>
-                                <span class="toolbar-sep"></span>
-                                <button id="note-to-task" type="button" title="Criar tarefa a partir da nota/seleção">
-                                    <svg class="icon"><use href="#i-plus"/></svg><span>Tarefa da nota</span>
-                                </button>
-                                <button id="notes-preview-toggle" type="button" aria-pressed="false" title="Pré-visualizar" style="margin-left:auto">
-                                    <svg class="icon"><use href="#i-eye"/></svg>
-                                </button>
-                            </div>
-
-                            <textarea id="journal-text" spellcheck="true" placeholder="Notas em Markdown. Fórmulas: \(x^2\) ou \[...\]" class="dash-editor"></textarea>
-                            <div id="notes-preview" hidden class="dash-editor overflow-auto"></div>
-                            <div id="notes-tags" class="mt-2 hidden flex-wrap gap-1.5"></div>
-
-                            <footer class="dash-notes-foot">
-                                <button id="vault-chip" type="button" class="chip" title="Estado do vault">
-                                    <span id="vault-dot" class="h-1.5 w-1.5 rounded-full bg-faint"></span>
-                                    <span id="vault-label">Vault: por ligar</span>
-                                </button>
-                                <span id="note-meta-hint">Nota do dia · auto-guardado</span>
-                                <span class="ml-auto tabular-nums"><span id="word-count">0</span> palavras</span>
-                                <button id="save-notes" type="button" class="btn-soft">
-                                    <svg class="icon h-3.5 w-3.5"><use href="#i-check"/></svg><span>Guardar</span>
-                                </button>
-                            </footer>
+            <div class="dash-main">
+                <!-- Notas: elemento principal -->
+                <section class="dash-notes" id="dash-notes" aria-label="Nota do dia">
+                    <div class="dash-note-head">
+                        <label for="note-title" class="sr-only">Título da nota</label>
+                        <input id="note-title" type="text" placeholder="Título da nota…" autocomplete="off" class="dash-note-title">
+                        <div class="dash-note-tools">
+                            <span id="save-status" class="dash-save-status" aria-live="polite">Guardado</span>
+                            <button id="quick-note-open" type="button" class="dash-icon-btn" title="Nota rápida" aria-label="Abrir nota rápida">
+                                <svg class="icon"><use href="#i-file-text"/></svg>
+                            </button>
+                            <button id="notes-history-toggle" type="button" class="dash-icon-btn" title="Pesquisar notas" aria-label="Pesquisar notas">
+                                <svg class="icon"><use href="#i-search"/></svg>
+                            </button>
+                            <button id="note-expand" type="button" class="dash-icon-btn" title="Expandir editor" aria-label="Expandir editor" aria-pressed="false">
+                                <svg class="icon"><use href="#i-expand"/></svg>
+                            </button>
                         </div>
-
-                        <!-- Tarefas -->
-                        <aside class="dash-tasks">
-                            <div class="dash-head-row">
-                                <div>
-                                    <h3 id="tasks-title" class="dash-section-title">
-                                        <svg class="icon"><use href="#i-list-checks"/></svg>
-                                        <span>Tarefas de hoje</span>
-                                    </h3>
-                                    <p id="tasks-note-context" class="dash-section-sub">Associadas à nota atual</p>
-                                </div>
-                                <button id="quick-note-open" type="button" class="icon-btn" title="Nota rápida">
-                                    <svg class="icon h-4 w-4"><use href="#i-plus"/></svg>
-                                </button>
-                            </div>
-
-                            <div class="dash-progress">
-                                <div class="dash-progress-top">
-                                    <span>Progresso</span>
-                                    <span id="progress-label" class="pct">0 de 0 concluídas</span>
-                                </div>
-                                <div class="dash-bar"><span id="progress-fill" style="width:0%"></span></div>
-                            </div>
-
-                            <form id="task-form" class="dash-task-form">
-                                <label class="dash-input-wrap">
-                                    <svg class="icon"><use href="#i-tag"/></svg>
-                                    <input id="task-input" type="text" placeholder="Nova tarefa…" autocomplete="off">
-                                </label>
-                                <div class="dash-form-row">
-                                    <select id="task-subject" aria-label="Disciplina">
-                                        <option>Geral</option>
-                                        <option>Matemática A</option>
-                                        <option>FQA</option>
-                                        <option>Biologia</option>
-                                        <option>Português</option>
-                                        <option>Aplicações Informáticas (A.I.)</option>
-                                        <option>Hobbies</option>
-                                    </select>
-                                    <select id="task-priority" aria-label="Prioridade" title="Prioridade">
-                                        <option value="media">Média</option>
-                                        <option value="alta">Alta</option>
-                                        <option value="baixa">Baixa</option>
-                                    </select>
-                                    <select id="task-category" class="col-span-2" aria-label="Categoria" title="Categoria">
-                                        <option value="tarefa">Tarefa</option>
-                                        <option value="estudo">Estudo</option>
-                                        <option value="teste">Teste</option>
-                                    </select>
-                                </div>
-                                <button type="submit" class="btn-mint">
-                                    <svg class="icon h-3.5 w-3.5"><use href="#i-plus"/></svg><span>Adicionar tarefa</span>
-                                </button>
-                            </form>
-
-                            <div class="dash-filters">
-                                <button type="button" data-task-filter="todas" class="task-filter-btn">Todas</button>
-                                <button type="button" data-task-filter="pendentes" class="task-filter-btn">Pendentes</button>
-                                <button type="button" data-task-filter="nota" class="task-filter-btn" title="Tarefas relacionadas com a nota atual">Da nota</button>
-                                <button id="clear-done" type="button" class="btn-soft ml-auto hidden" style="height:24px;padding:0 8px;font-size:10.5px">
-                                    <svg class="icon h-3 w-3"><use href="#i-check"/></svg><span>Limpar</span>
-                                </button>
-                            </div>
-
-                            <ul id="task-list" class="flex min-h-0 flex-1 flex-col gap-2 overflow-auto pr-1"></ul>
-                            <p id="task-empty" class="hidden py-6 text-center text-sm text-faint">Sem tarefas para este dia.</p>
-
-                            <div class="dash-recent">
-                                <div class="flex items-center justify-between gap-2">
-                                    <h4>Notas anteriores</h4>
-                                    <button type="button" id="recent-notes-refresh" class="text-[10.5px] text-faint hover:text-fg">Atualizar</button>
-                                </div>
-                                <div id="recent-notes-list">
-                                    <p class="text-[11.5px] text-faint">Sem notas recentes.</p>
-                                </div>
-                            </div>
-                        </aside>
                     </div>
 
-                    <!-- Resumo académico em faixa horizontal logo abaixo do workspace. -->
-                    <section class="dash-academic-card" aria-labelledby="dash-academic-title">
-                        <div class="dash-card-head">
-                            <svg class="icon"><use href="#i-grad"/></svg>
-                            <h3 id="dash-academic-title">Resumo académico</h3>
-                            <button type="button" class="dash-link" data-go-view="exames">Abrir exames</button>
-                        </div>
-                        <div id="dash-academic" class="dash-summary-list">
-                            <p class="dash-mini">A carregar…</p>
-                        </div>
-                    </section>
-                </section>
-
-                <!-- Coluna de apoio -->
-                <div class="dash-stack">
-                    <!-- C. Progresso diário -->
-                    <section class="dash-card" aria-labelledby="dash-progress-title">
-                        <div class="dash-card-head">
-                            <svg class="icon"><use href="#i-target"/></svg>
-                            <h3 id="dash-progress-title">Progresso diário</h3>
-                            <button type="button" class="dash-link" data-go-view="estatisticas">Ver estatísticas</button>
-                        </div>
-                        <div class="dash-stats3">
-                            <div class="dash-stat is-green">
-                                <span id="dash-done" class="v">0</span>
-                                <span class="k">Concluídas</span>
-                            </div>
-                            <div class="dash-stat is-amber">
-                                <span id="dash-pending" class="v">0</span>
-                                <span class="k">Pendentes</span>
-                            </div>
-                            <div class="dash-stat">
-                                <span id="dash-minutes" class="v">0m</span>
-                                <span class="k">Estudo</span>
-                            </div>
-                        </div>
-                        <div class="dash-progress-top">
-                            <span>Conclusão do dia</span>
-                            <span id="dash-percent" class="pct">0%</span>
-                        </div>
-                        <div class="dash-bar"><span id="dash-percent-fill" style="width:0%"></span></div>
-                    </section>
-
-                    <!-- B. Próximos eventos -->
-                    <section class="dash-card" aria-labelledby="dash-events-title">
-                        <div class="dash-card-head">
-                            <svg class="icon"><use href="#i-calendar"/></svg>
-                            <h3 id="dash-events-title">Próximos eventos</h3>
-                            <span id="dash-upcoming-count" class="dash-count"></span>
-                        </div>
-                        <div id="dash-upcoming" class="dash-events"></div>
-                    </section>
-
-                    <!-- D. Sessão de estudo -->
-                    <section class="dash-card" id="card-sessao" aria-labelledby="dash-session-title">
-                        <div class="dash-card-head">
-                            <svg class="icon"><use href="#i-clock"/></svg>
-                            <h3 id="dash-session-title">Sessão de estudo</h3>
-                            <span id="session-today-summary" class="dash-count hidden sm:inline">Hoje: 0 min</span>
-                        </div>
-                        <div class="dash-timer-row">
-                            <span id="session-time" class="dash-timer">25:00</span>
-                            <div class="dash-timer-controls">
-                                <button id="session-start" type="button" class="btn-mint" aria-label="Iniciar sessão">
-                                    <svg id="session-start-icon" class="icon h-3.5 w-3.5"><use href="#i-play"/></svg>
-                                    <span id="session-start-text">Iniciar</span>
-                                </button>
-                                <button id="session-pause" type="button" class="btn-soft hidden" aria-label="Pausar sessão">
-                                    <svg class="icon h-3.5 w-3.5"><use href="#i-pause"/></svg><span>Pausar</span>
-                                </button>
-                                <button id="session-stop" type="button" class="btn-soft hidden" aria-label="Terminar sessão">
-                                    <svg class="icon h-3.5 w-3.5"><use href="#i-x"/></svg><span>Terminar</span>
-                                </button>
-                            </div>
-                        </div>
-                        <div class="dash-session-fields">
-                            <label class="sr-only" for="session-subject">Disciplina da sessão</label>
-                            <select id="session-subject" aria-label="Disciplina da sessão">
+                    <div class="dash-note-meta">
+                        <label class="dash-select-wrap">
+                            <span class="sr-only">Disciplina da nota</span>
+                            <select id="note-subject" aria-label="Disciplina da nota">
+                                <option value="Geral">Geral</option>
                                 <option>Matemática A</option>
                                 <option>FQA</option>
                                 <option>Português</option>
                                 <option>Biologia</option>
                                 <option>Aplicações Informáticas (A.I.)</option>
                                 <option>Hobbies</option>
-                                <option>Geral</option>
                             </select>
+                        </label>
+                        <span class="dash-meta-dot" aria-hidden="true">·</span>
+                        <label class="dash-select-wrap">
+                            <span class="sr-only">Categoria da nota</span>
+                            <select id="note-category" aria-label="Categoria da nota">
+                                <option value="resumo">Resumo</option>
+                                <option value="aula">Aula</option>
+                                <option value="exercicios">Exercícios</option>
+                            </select>
+                        </label>
+                        <span class="dash-meta-dot" aria-hidden="true">·</span>
+                        <label class="dash-select-wrap dash-select-topic">
+                            <span class="sr-only">Tópico de exame</span>
+                            <select id="note-exam-topic" aria-label="Tópico de exame">
+                                <option value="">Tópico de exame</option>
+                            </select>
+                        </label>
+                        <button id="note-history-quick" type="button" class="dash-meta-link" title="Abrir notas anteriores">Notas anteriores</button>
+                    </div>
+
+                    <div role="toolbar" aria-label="Formatação Markdown" class="dash-toolbar">
+                        <button type="button" data-md="bold" title="Negrito (Ctrl+B)" aria-label="Negrito"><svg class="icon"><use href="#i-bold"/></svg></button>
+                        <button type="button" data-md="italic" title="Itálico (Ctrl+I)" aria-label="Itálico"><svg class="icon"><use href="#i-italic"/></svg></button>
+                        <button type="button" data-md="math" title="Inserir fórmula LaTeX" aria-label="Inserir fórmula LaTeX" class="dash-tool-text">Σx</button>
+                        <button type="button" data-md="list" title="Lista" aria-label="Lista"><svg class="icon"><use href="#i-list"/></svg></button>
+                        <button type="button" data-md="code" title="Código" aria-label="Código"><svg class="icon"><use href="#i-code"/></svg></button>
+                        <span class="toolbar-sep" aria-hidden="true"></span>
+                        <button type="button" data-template="resumo" title="Inserir modelo de resumo">Resumo</button>
+                        <button type="button" data-template="aula" title="Inserir modelo de aula">Aula</button>
+                        <button type="button" data-template="exercicios" title="Inserir modelo de exercícios">Exercícios</button>
+                        <span class="toolbar-sep" aria-hidden="true"></span>
+                        <button id="note-to-task" type="button" title="Criar tarefa a partir da nota/seleção">
+                            <svg class="icon"><use href="#i-plus"/></svg><span>Tarefa da nota</span>
+                        </button>
+                        <button id="notes-preview-toggle" type="button" aria-pressed="false" title="Pré-visualizar Markdown" aria-label="Pré-visualizar Markdown" class="dash-preview-toggle">
+                            <svg class="icon"><use href="#i-eye"/></svg>
+                        </button>
+                    </div>
+
+                    <textarea id="journal-text" spellcheck="true" placeholder="Escreve em Markdown… Fórmulas: \(x^2\) ou \[...\]" class="dash-editor" aria-label="Conteúdo da nota"></textarea>
+                    <div id="notes-preview" hidden class="dash-editor dash-preview"></div>
+                    <div id="notes-tags" class="dash-note-tags hidden"></div>
+
+                    <footer class="dash-notes-foot">
+                        <button id="vault-chip" type="button" class="dash-vault" title="Estado do vault">
+                            <span id="vault-dot" class="dash-vault-dot"></span>
+                            <span id="vault-label">Vault: por ligar</span>
+                        </button>
+                        <span class="dash-foot-spacer"></span>
+                        <span class="dash-word-count"><span id="word-count">0</span> palavras</span>
+                        <button id="save-notes" type="button" class="dash-save-btn" title="Guardar nota no vault">
+                            <svg class="icon"><use href="#i-check"/></svg><span>Guardar</span>
+                        </button>
+                    </footer>
+                </section>
+
+                <!-- Tarefas de hoje -->
+                <aside class="dash-tasks" aria-label="Tarefas de hoje">
+                    <header class="dash-tasks-head">
+                        <div class="min-w-0">
+                            <h2 id="tasks-title" class="dash-panel-title">Tarefas</h2>
+                            <p id="tasks-note-context" class="dash-panel-sub">Associadas à nota atual</p>
+                        </div>
+                        <button id="dash-task-add-btn" type="button" class="dash-icon-btn" title="Adicionar tarefa" aria-label="Adicionar tarefa">
+                            <svg class="icon"><use href="#i-plus"/></svg>
+                        </button>
+                    </header>
+
+                    <div class="dash-progress">
+                        <span id="progress-label" class="dash-progress-label">Sem tarefas para este dia</span>
+                        <div class="dash-bar"><span id="progress-fill" style="width:0%"></span></div>
+                    </div>
+
+                    <form id="task-form" class="dash-task-form">
+                        <div class="dash-task-input-row">
+                            <svg class="icon"><use href="#i-plus"/></svg>
+                            <label class="sr-only" for="task-input">Nova tarefa</label>
+                            <input id="task-input" type="text" placeholder="Adicionar tarefa…" autocomplete="off">
+                            <button type="submit" class="dash-task-submit" aria-label="Adicionar tarefa" title="Adicionar (Enter)">
+                                <svg class="icon"><use href="#i-plus"/></svg>
+                            </button>
+                        </div>
+                        <div class="dash-task-options">
+                            <label class="sr-only" for="task-subject">Disciplina</label>
+                            <select id="task-subject" aria-label="Disciplina">
+                                <option>Geral</option>
+                                <option>Matemática A</option>
+                                <option>FQA</option>
+                                <option>Biologia</option>
+                                <option>Português</option>
+                                <option>Aplicações Informáticas (A.I.)</option>
+                                <option>Hobbies</option>
+                            </select>
+                            <label class="sr-only" for="task-priority">Prioridade</label>
+                            <select id="task-priority" aria-label="Prioridade" title="Prioridade">
+                                <option value="media">Média</option>
+                                <option value="alta">Alta</option>
+                                <option value="baixa">Baixa</option>
+                            </select>
+                            <label class="sr-only" for="task-category">Categoria</label>
+                            <select id="task-category" aria-label="Categoria" title="Categoria">
+                                <option value="tarefa">Tarefa</option>
+                                <option value="estudo">Estudo</option>
+                                <option value="teste">Teste</option>
+                            </select>
+                        </div>
+                    </form>
+
+                    <ul id="task-list" class="dash-task-list"></ul>
+                    <p id="task-empty" class="dash-task-empty hidden">Sem tarefas para este dia.</p>
+
+                    <footer class="dash-tasks-foot">
+                        <button id="clear-done" type="button" class="dash-link hidden">
+                            <svg class="icon"><use href="#i-check"/></svg><span>Limpar concluídas</span>
+                        </button>
+                        <button type="button" class="dash-link dash-link-arrow" data-go-view="calendario">
+                            <span>Ver todas</span><svg class="icon"><use href="#i-chevron-right"/></svg>
+                        </button>
+                    </footer>
+                </aside>
+            </div>
+
+            <!-- Sessão de estudo -->
+            <section class="dash-session" id="card-sessao" aria-labelledby="dash-session-title">
+                <div class="dash-session-head">
+                    <div class="min-w-0">
+                        <h2 id="dash-session-title" class="dash-panel-title">Sessão de estudo</h2>
+                        <p id="session-today-summary" class="dash-panel-sub">Tempo total estudado hoje: 0 min</p>
+                    </div>
+                    <div class="dash-session-head-actions">
+                        <div class="dash-session-presets" role="group" aria-label="Duração da sessão">
+                            <button type="button" data-session-preset="25" title="25 minutos">25 min</button>
+                            <button type="button" data-session-preset="50" title="50 minutos">50 min</button>
+                            <button type="button" data-session-preset="90" title="90 minutos">90 min</button>
+                        </div>
+                        <button type="button" class="dash-link" data-view="estudar" title="Abrir histórico e Focus Mode">Histórico</button>
+                    </div>
+                </div>
+
+                <div class="dash-session-main">
+                    <span id="session-time" class="dash-timer">25:00</span>
+                    <div class="dash-session-controls">
+                        <label class="sr-only" for="session-subject">Disciplina da sessão</label>
+                        <select id="session-subject" aria-label="Disciplina da sessão">
+                            <option>Matemática A</option>
+                            <option>FQA</option>
+                            <option>Português</option>
+                            <option>Biologia</option>
+                            <option>Aplicações Informáticas (A.I.)</option>
+                            <option>Hobbies</option>
+                            <option>Geral</option>
+                        </select>
+                        <button id="session-start" type="button" class="dash-btn dash-btn-primary" aria-label="Iniciar sessão">
+                            <svg id="session-start-icon" class="icon"><use href="#i-play"/></svg>
+                            <span id="session-start-text">Iniciar</span>
+                        </button>
+                        <button id="session-pause" type="button" class="dash-btn dash-btn-ghost hidden" aria-label="Pausar sessão">
+                            <svg class="icon"><use href="#i-pause"/></svg><span>Pausar</span>
+                        </button>
+                        <button id="session-stop" type="button" class="dash-btn dash-btn-ghost hidden" aria-label="Terminar sessão">
+                            <svg class="icon"><use href="#i-x"/></svg><span>Terminar</span>
+                        </button>
+                    </div>
+                    <details class="dash-session-more">
+                        <summary>Detalhes</summary>
+                        <div class="dash-session-more-body">
+                            <label class="sr-only" for="session-goal">Objetivo da sessão</label>
                             <input id="session-goal" type="text" placeholder="Objetivo da sessão (opcional)" autocomplete="off" maxlength="120">
-                        </div>
-                        <div class="dash-presets">
-                            <button type="button" data-session-preset="25">25 min</button>
-                            <button type="button" data-session-preset="50">50 min</button>
-                            <button type="button" data-session-preset="90">90 min</button>
-                        </div>
-                        <div class="dash-session-foot">
                             <span id="session-total-summary">Total: 0 min</span>
                         </div>
-                    </section>
-
+                    </details>
                 </div>
+            </section>
+
+            <div class="dash-lower">
+                <!-- Notas recentes -->
+                <section class="dash-recent" aria-labelledby="recent-notes-title">
+                    <header class="dash-section-head">
+                        <h2 id="recent-notes-title" class="dash-panel-title">Notas recentes</h2>
+                        <button type="button" id="recent-notes-refresh" class="dash-link">Atualizar</button>
+                    </header>
+                    <div id="recent-notes-list" class="dash-recent-list">
+                        <p class="dash-empty-text">Sem notas recentes.</p>
+                    </div>
+                </section>
+
+                <!-- Próximos eventos (só aparece quando existem) -->
+                <section id="dash-upcoming-panel" class="dash-upcoming-panel hidden" aria-labelledby="dash-events-title">
+                    <header class="dash-section-head">
+                        <h2 id="dash-events-title" class="dash-panel-title">Próximos eventos</h2>
+                        <span id="dash-upcoming-count" class="dash-count"></span>
+                    </header>
+                    <div id="dash-upcoming" class="dash-events"></div>
+                </section>
             </div>
         </div>
 
@@ -680,6 +640,11 @@
                     <p>Tempo estudado, consistência e progresso académico num só lugar.</p>
                 </div>
                 <div class="sj-actions">
+                    <span class="chip stat-streak" title="Sequência de estudo">
+                        <svg class="icon"><use href="#i-flame"/></svg>
+                        <strong id="streak-num">0</strong><span>dias</span>
+                        <span id="streak-best" class="stat-streak-best"></span>
+                    </span>
                     <span class="chip" id="stat-hero-total">0 h registadas</span>
                 </div>
             </header>
@@ -1731,9 +1696,10 @@
             <header class="ex-workspace-head">
                 <nav class="ex-tabs-nav" role="tablist" aria-label="Secções de Exames Nacionais">
                     <button type="button" data-exame-tab="overview" role="tab" aria-selected="true" class="ex-tab">Visão geral</button>
-                    <button type="button" data-exame-tab="plan" role="tab" aria-selected="false" class="ex-tab">Plano</button>
-                    <button type="button" data-exame-tab="contents" role="tab" aria-selected="false" class="ex-tab">Conteúdos</button>
-                    <button type="button" data-exame-tab="review" role="tab" aria-selected="false" class="ex-tab">Revisão</button>
+                    <button type="button" data-exame-tab="plan" role="tab" aria-selected="false" class="ex-tab">Plano de estudo</button>
+                    <button type="button" data-exame-tab="contents" role="tab" aria-selected="false" class="ex-tab">Tópicos</button>
+                    <button type="button" data-exame-tab="materials" role="tab" aria-selected="false" class="ex-tab">Materiais</button>
+                    <button type="button" data-exame-tab="review" role="tab" aria-selected="false" class="ex-tab">Revisões</button>
                 </nav>
                 <label class="ex-exam-selector">
                     <span>Exame</span>
@@ -1743,11 +1709,12 @@
 
             <div id="exames-panel-visao" data-exame-panel="overview" role="tabpanel" class="ex-panel">
                 <div id="exames-overview" class="ex-stack"></div>
-                <div id="exames-analytics" class="ex-stack"></div>
             </div>
             <div id="exames-panel-plano" data-exame-panel="plan" role="tabpanel" class="ex-panel" hidden>
                 <div id="exames-plano" class="ex-stack"></div>
                 <div id="exames-pratica-controls" class="ex-stack"></div>
+            </div>
+            <div id="exames-panel-materiais" data-exame-panel="materials" role="tabpanel" class="ex-panel" hidden>
                 <div id="exames-materiais" class="ex-stack"></div>
             </div>
             <div id="exames-panel-conteudos" data-exame-panel="contents" role="tabpanel" class="ex-panel" hidden>
@@ -2320,16 +2287,16 @@
         }
     </script>
     <script src="src/pdfs.js?v=16"></script>
-    <script src="src/study-workspace.js?v=11"></script>
+    <script src="src/study-workspace.js?v=13"></script>
     <script src="vendor/katex/katex.min.js"></script>
     <script src="src/notas.js?v=12"></script>
     <script src="src/caderno.js?v=17"></script>
     <script src="src/exam-engine.js?v=4"></script>
     <script>window.__examCatalogReady = fetch('data/static/exams.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).catch(() => null);</script>
-    <script src="src/exames.js?v=19"></script>
+    <script src="src/exames.js?v=21"></script>
     <script src="src/weekly-review.js?v=1"></script>
-    <script src="src/dashboard.js?v=10"></script>
+    <script src="src/dashboard.js?v=11"></script>
     <script src="src/revisao.js?v=10"></script>
-    <script src="src/app.js?v=20"></script>
+    <script src="src/app.js?v=22"></script>
 </body>
 </html>
